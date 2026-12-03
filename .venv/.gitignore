@@ -1,0 +1,9 @@
+lib64/
+python3.14/
+*.cfg
+*.pyc
+.buildozer/
+bin/
+.venv/
+venv/
+.env
