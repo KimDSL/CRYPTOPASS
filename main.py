@@ -520,6 +520,17 @@ class LARACRYPTApp(App):
 
         self.manager = manager
 
+        # Vérification d'une session précédente
+        token = self.load_session()
+
+        if token:
+            manager.current = "welcome"
+
+            self.run_async(
+                lambda: self.api.get_profile(token),
+                lambda future: self.on_session_check_result(future)
+            )
+
         return manager
 
     def run_async(self, function, callback):
@@ -553,6 +564,69 @@ class LARACRYPTApp(App):
             os.chmod(session_file, 0o600)
         except OSError:
             pass
+
+    def load_session(self):
+
+        session_file = Path(self.user_data_dir) / "session.json"
+
+        if not session_file.exists():
+            return None
+
+        try:
+            session_data = json.loads(
+                session_file.read_text(encoding="utf-8")
+            )
+
+            token = session_data.get("access_token")
+
+            if not isinstance(token, str) or not token.strip():
+                self.clear_session()
+                return None
+
+            return token
+
+        except (json.JSONDecodeError, OSError, AttributeError):
+            self.clear_session()
+            return None
+
+    def restore_session(self, success, result):
+
+        if success:
+            user = result.get("user", {})
+
+            if not user.get("id"):
+                self.clear_session()
+                self.manager.current = "welcome"
+                return
+
+            self.show_dashboard(user)
+
+        else:
+            error_message = str(result).lower()
+
+            if ("session expirée" in error_message or "jeton invalide" in error_message or "désactivé" in error_message):
+                self.clear_session()
+                self.manager.current = "welcome"
+
+            else:
+                self.manager.current = "welcome"
+                login_screen = self.manager.get_screen("login")
+                login_screen.status.text = (
+                    "Impossible de vérifier votre session. \n"
+                    "Vérifiez votre connexion et réessayez."
+                )
+
+
+    def on_session_check_result(self, future):
+
+        try:
+            success, result = future.result()
+        except Exception:
+            self.manager.current = "welcome"
+            return
+
+        self.restore_session(success, result)
+
 
     def clear_session(self):
 
