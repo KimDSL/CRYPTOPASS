@@ -819,10 +819,12 @@ class CountdownBar(BoxLayout):
 class AccountCard(BoxLayout):
     """Carte d'un compte : service, badge algo, code 6 chiffres, rebours."""
 
-    def __init__(self, account, on_delete, width_dp=340, **kwargs):
+    def __init__(self, account, on_delete, on_details=None,
+                 width_dp=340, **kwargs):
         super().__init__(**kwargs)
         self.account = account
         self.on_delete = on_delete
+        self.on_details = on_details
         self.orientation = "vertical"
         self.padding = dp(16)
         self.spacing = dp(8)
@@ -869,6 +871,12 @@ class AccountCard(BoxLayout):
                                  icon="content-copy")
         btn_copy.bind(on_release=lambda *_: self._copy_code())
         actions.add_widget(btn_copy)
+        btn_details = create_button("Détails", height=34, font_size=12,
+                                    icon="information")
+        btn_details.bind(
+            on_release=lambda *_: self.on_details(self.account)
+            if self.on_details else None)
+        actions.add_widget(btn_details)
         btn_delete = create_button("Supprimer", height=34, font_size=12,
                                    icon="delete")
         btn_delete.bind(on_release=lambda *_: self.on_delete(self.account))
@@ -1069,7 +1077,9 @@ class VaultScreen(Screen):
         accounts = App.get_running_app().db.list_accounts()
 
         for account in accounts:
-            card = AccountCard(account, self.confirm_delete, width_dp=width_dp)
+            card = AccountCard(account, self.confirm_delete,
+                               on_details=self.open_details,
+                               width_dp=width_dp)
             self.cards.append(card)
             self.list_container.add_widget(card)
 
@@ -1088,10 +1098,14 @@ class VaultScreen(Screen):
                 visible += 1
         self.list_container.height = visible * dp(212)
 
-    def confirm_delete(self, account):
+    def confirm_delete(self, account, on_done=None):
         content = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12))
+        content.add_widget(create_label("Supprimer ce compte ?", 18,
+                                        bold=True))
         content.add_widget(create_label(
-            f"Supprimer le compte\n{account['service']} ?", 16))
+            f"« {account['service']} » sera supprimé de ce téléphone, "
+            "avec ses paramètres cryptographiques. "
+            "Cette action est définitive.", 14, color_key="GREY"))
         btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(48))
         btn_no = create_button("Annuler", icon="close")
         btn_yes = create_button("Supprimer", accent=True, icon="delete")
@@ -1099,15 +1113,24 @@ class VaultScreen(Screen):
         btns.add_widget(btn_yes)
         content.add_widget(btns)
 
-        popup = Popup(title="Confirmation", content=content, size_hint=(0.8, 0.4))
+        popup = Popup(title="Supprimer ce compte ?", content=content,
+                      size_hint=(0.8, 0.45))
         btn_no.bind(on_release=popup.dismiss)
-        btn_yes.bind(on_release=lambda *_: self._do_delete(account, popup))
+        btn_yes.bind(
+            on_release=lambda *_: self._do_delete(account, popup, on_done))
         popup.open()
 
-    def _do_delete(self, account, popup):
+    def _do_delete(self, account, popup, on_done=None):
         App.get_running_app().db.delete_account(account["id"])
         popup.dismiss()
         self.rebuild()
+        if on_done is not None:
+            on_done()
+
+    def open_details(self, account):
+        self.manager.get_screen("account_details").open_account(
+            account["id"])
+        self.manager.current = "account_details"
 
     def open_add_sheet(self, instance):
         content = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(14))
@@ -1271,6 +1294,272 @@ class AddAccountScreen(Screen):
 # ----------------------------------------------------------------------
 # Module 3 - QRBridge : scanner / importer un QR d'enrôlement
 # ----------------------------------------------------------------------
+
+
+# ----------------------------------------------------------------------
+# Pages 20 et 21 : details et modification d'un compte
+# ----------------------------------------------------------------------
+
+def _short_int(value, max_digits=18):
+    """Affiche un grand entier de manière lisible (debut + taille en bits)."""
+    text = str(value)
+    if len(text) > max_digits:
+        text = text[:max_digits] + "..."
+    return "%s (%d bits)" % (text, value.bit_length())
+
+
+def _public_params_text(algo, keys):
+    """Paramètres publics uniquement : jamais les secrets (d, x, w)."""
+    try:
+        if algo == "RSA":
+            return ("n : " + _short_int(keys["n"]) + "\n"
+                    "e : " + str(keys["e"]))
+        if algo == "ELGAMAL":
+            return ("p : " + _short_int(keys["p"]) + "\n"
+                    "q : " + _short_int(keys["q"]) + "\n"
+                    "g : " + _short_int(keys["g"]) + "\n"
+                    "y : " + _short_int(keys["y"]))
+        if algo == "KNAPSACK":
+            return ("b : séquence publique de %d blocs\n"
+                    "b[0] : " % len(keys["b"]) + _short_int(keys["b"][0]) + "\n"
+                    "b[-1] : " + _short_int(keys["b"][-1]))
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return "Paramètres indisponibles."
+    return "Paramètres indisponibles."
+
+
+def _set_wrapped(label, text, font_size):
+    """Met a jour le texte et la hauteur d'une etiquette multiligne."""
+    label.text = text
+    lines = text.count("\n") + 1
+    label.height = dp(int(font_size * 1.35) * lines + 12)
+
+
+class AccountDetailsScreen(Screen):
+    """Page 20 : details d'un compte et parametres publics."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.account = None
+        self._tick_event = None
+        root = BoxLayout(orientation="vertical", padding=dp(24), spacing=dp(10))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14, icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=self._back)
+        header.add_widget(back)
+        label = create_label("Détails du compte", 18, bold=True, halign="left")
+        label.size_hint_x = 1
+        header.add_widget(label)
+        root.add_widget(header)
+
+        scroll_root = BoxLayout(orientation="vertical", size_hint_y=None,
+                                spacing=dp(10))
+        scroll_root.bind(minimum_height=scroll_root.setter("height"))
+        scroll = ScrollView()
+        scroll.add_widget(scroll_root)
+        root.add_widget(scroll)
+
+        self.lbl_service = create_label("", 22, bold=True, halign="left")
+        scroll_root.add_widget(self.lbl_service)
+        self.lbl_identifiant = create_label("", 14, color_key="GREY",
+                                            halign="left")
+        scroll_root.add_widget(self.lbl_identifiant)
+
+        self.badge_box = BoxLayout(size_hint=(None, None), height=dp(32))
+        scroll_root.add_widget(self.badge_box)
+
+        self.lbl_code = Label(text="", font_size=sp(40), bold=True,
+                              color=accent_color(), size_hint=(1, None),
+                              height=dp(56))
+        scroll_root.add_widget(self.lbl_code)
+        self.lbl_remaining = create_label("", 13, color_key="GREY")
+        scroll_root.add_widget(self.lbl_remaining)
+
+        scroll_root.add_widget(section_title("Informations"))
+        self.lbl_info = create_label("", 14, color_key="GREY", halign="left")
+        scroll_root.add_widget(self.lbl_info)
+
+        scroll_root.add_widget(section_title("Paramètres publics"))
+        self.lbl_params = create_label("", 14, color_key="GREY", halign="left")
+        scroll_root.add_widget(self.lbl_params)
+        scroll_root.add_widget(create_label(
+            "Les paramètres privés ne sont jamais affichés.", 12,
+            color_key="GREY", halign="left"))
+
+        self.btn_edit = create_button("Modifier", icon="pencil")
+        self.btn_edit.bind(on_release=self._go_edit)
+        root.add_widget(self.btn_edit)
+
+        self.btn_copy = create_button("Copier le code", icon="content-copy")
+        self.btn_copy.bind(on_release=self._copy_code)
+        root.add_widget(self.btn_copy)
+
+        self.btn_delete = create_button("Supprimer ce compte", icon="delete")
+        self.btn_delete.bind(on_release=self._confirm_delete)
+        root.add_widget(self.btn_delete)
+
+        self.add_widget(root)
+
+    def open_account(self, account_id):
+        self.account = App.get_running_app().db.get_account(account_id)
+
+    def on_pre_enter(self, *args):
+        self._fill()
+        if self._tick_event is None:
+            self._tick_event = Clock.schedule_interval(self._tick, 0.5)
+
+    def on_leave(self, *args):
+        if self._tick_event is not None:
+            self._tick_event.cancel()
+            self._tick_event = None
+
+    def _tick(self, dt):
+        self._refresh_code()
+        return True
+
+    def _fill(self):
+        if self.account is None:
+            return
+        account = App.get_running_app().db.get_account(self.account["id"])
+        if account is None:
+            self._back()
+            return
+        self.account = account
+        self.lbl_service.text = account["service"]
+        self.lbl_identifiant.text = account["identifiant"]
+        self.badge_box.clear_widgets()
+        self.badge_box.add_widget(create_badge(account["algo"]))
+        created = time.strftime("%d/%m/%Y à %H:%M",
+                                time.localtime(account["created_at"]))
+        updated_at = account.get("updated_at")
+        updated = ("jamais" if not updated_at else
+                   time.strftime("%d/%m/%Y à %H:%M",
+                                 time.localtime(updated_at)))
+        _set_wrapped(self.lbl_info,
+                     f"Identifiant interne : {account['id']}\n"
+                     f"Algorithme : {ALGO_LABELS[account['algo']]}\n"
+                     f"Créé le : {created}\n"
+                     f"Modifié le : {updated}", 14)
+        _set_wrapped(self.lbl_params,
+                     _public_params_text(account["algo"],
+                                         account["keys"]), 14)
+        self._refresh_code()
+
+    def _refresh_code(self):
+        if self.account is None:
+            return
+        try:
+            result = otp_engine.generate_otp(self.account["algo"],
+                                             self.account["keys"],
+                                             otp_engine.time_counter())
+            code = result["otp"]
+        except Exception:
+            self.lbl_code.text = "erreur"
+            return
+        self.lbl_code.text = f"{code[:3]} {code[3:]}"
+        remaining = (otp_engine.WINDOW_SECONDS
+                     - (time.time() % otp_engine.WINDOW_SECONDS))
+        self.lbl_remaining.text = ("Code actuel · renouvellement dans "
+                                   f"{remaining:.0f} s")
+
+    def _copy_code(self, *_args):
+        code = self.lbl_code.text.replace(" ", "")
+        if code and code != "erreur":
+            Clipboard.copy(code)
+
+    def _go_edit(self, *_args):
+        self.manager.get_screen("account_edit").open_account(
+            self.account["id"])
+        self.manager.current = "account_edit"
+
+    def _confirm_delete(self, *_args):
+        vault = self.manager.get_screen("vault")
+        vault.confirm_delete(self.account, on_done=self._back)
+
+    def _back(self, *_args):
+        self.manager.current = "vault"
+
+
+class EditAccountScreen(Screen):
+    """Page 21 : modification du nom de service et de l'identifiant."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.account = None
+        root = BoxLayout(orientation="vertical", padding=dp(24), spacing=dp(10))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14, icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=self._back)
+        header.add_widget(back)
+        label = create_label("Modifier le compte", 18, bold=True, halign="left")
+        label.size_hint_x = 1
+        header.add_widget(label)
+        root.add_widget(header)
+
+        root.add_widget(section_title("Nom du service"))
+        self.field_service = create_input("Ex : Google")
+        root.add_widget(self.field_service)
+
+        root.add_widget(section_title("Nom d'utilisateur"))
+        self.field_identifiant = create_input("Ex : larissa@gmail.com")
+        root.add_widget(self.field_identifiant)
+
+        root.add_widget(section_title("Algorithme cryptographique"))
+        self.badge_box = BoxLayout(size_hint=(None, None), height=dp(32))
+        root.add_widget(self.badge_box)
+        root.add_widget(create_label(
+            "Changer d'algorithme demande une nouvelle configuration "
+            "cryptographique : créez un nouveau compte avec "
+            "« Ajouter un compte ».", 13, color_key="GREY", halign="left"))
+
+        self.status = create_status()
+        root.add_widget(self.status)
+        root.add_widget(Label(size_hint=(1, 1)))
+
+        btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(52))
+        btn_cancel = create_button("Annuler", icon="close")
+        btn_cancel.bind(on_release=self._back)
+        btns.add_widget(btn_cancel)
+        self.btn_save = create_button("Enregistrer", accent=True, icon="check")
+        self.btn_save.bind(on_release=self.on_save)
+        btns.add_widget(self.btn_save)
+        root.add_widget(btns)
+        self.add_widget(root)
+
+    def open_account(self, account_id):
+        self.account = App.get_running_app().db.get_account(account_id)
+        if self.account is not None:
+            self.field_service.text = self.account["service"]
+            self.field_identifiant.text = self.account["identifiant"]
+            self.badge_box.clear_widgets()
+            self.badge_box.add_widget(create_badge(self.account["algo"]))
+        self.status.text = ""
+
+    def on_save(self, *_args):
+        if self.account is None:
+            return
+        ok, message = App.get_running_app().db.update_account(
+            self.account["id"], self.field_service.text,
+            self.field_identifiant.text)
+        self.status.text = message
+        self.status.color = STATUS_OK if ok else STATUS_ERROR
+        if ok:
+            self.manager.get_screen("account_details").open_account(
+                self.account["id"])
+            self.manager.current = "account_details"
+
+    def _back(self, *_args):
+        if self.account is not None:
+            self.manager.get_screen("account_details").open_account(
+                self.account["id"])
+        self.manager.current = "account_details"
+
 
 class ScannerScreen(Screen):
     def __init__(self, **kwargs):
@@ -1938,6 +2227,8 @@ class LARACRYPTApp(App):
         self.sm.add_widget(LoginScreen(name="login"))
         self.sm.add_widget(VaultScreen(name="vault"))
         self.sm.add_widget(AddAccountScreen(name="add_account"))
+        self.sm.add_widget(AccountDetailsScreen(name="account_details"))
+        self.sm.add_widget(EditAccountScreen(name="account_edit"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
@@ -1990,6 +2281,8 @@ class LARACRYPTApp(App):
         self.sm.add_widget(LoginScreen(name="login"))
         self.sm.add_widget(VaultScreen(name="vault"))
         self.sm.add_widget(AddAccountScreen(name="add_account"))
+        self.sm.add_widget(AccountDetailsScreen(name="account_details"))
+        self.sm.add_widget(EditAccountScreen(name="account_edit"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))

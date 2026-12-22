@@ -43,6 +43,8 @@ GLYPHS = {
     "lock-open-variant": "F0FC6",
     "magnify": "F0349",
     "numeric": "F03A0",
+    "pencil": "F03EB",
+    "pencil": "F03EB",
     "plus": "F0415",
     "power": "F0425",
     "qrcode": "F0432",

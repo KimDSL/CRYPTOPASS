@@ -58,6 +58,20 @@ class AppDatabase:
         self._conn = sqlite3.connect(db_path)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
+        # Migration légère : colonne updated_at sur accounts.
+        cols = [r[1] for r in
+                self._conn.execute("PRAGMA table_info(accounts)")]
+        if "updated_at" not in cols:
+            self._conn.execute(
+                "ALTER TABLE accounts ADD COLUMN updated_at REAL")
+            self._conn.commit()
+        # Migration légère : colonne updated_at sur accounts.
+        cols = [r[1] for r in
+                self._conn.execute("PRAGMA table_info(accounts)")]
+        if "updated_at" not in cols:
+            self._conn.execute(
+                "ALTER TABLE accounts ADD COLUMN updated_at REAL")
+            self._conn.commit()
         self._conn.commit()
 
     def close(self):
@@ -197,3 +211,35 @@ class AppDatabase:
     def delete_account(self, account_id: int):
         self._conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
         self._conn.commit()
+
+    def update_account(self, account_id: int, service: str, identifiant: str):
+        """Met à jour le nom du service et l'identifiant d'un compte."""
+        service = (service or "").strip()
+        identifiant = (identifiant or "").strip()
+        if not service:
+            return False, "Le nom du service est requis."
+        cur = self._conn.execute(
+            "UPDATE accounts SET service = ?, identifiant = ?,"
+            " updated_at = ? WHERE id = ?",
+            (service, identifiant, time.time(), account_id),
+        )
+        self._conn.commit()
+        if cur.rowcount == 0:
+            return False, "Compte introuvable."
+        return True, "Compte mis à jour."
+
+    def update_account(self, account_id: int, service: str, identifiant: str):
+        """Met à jour le nom du service et l'identifiant d'un compte."""
+        service = (service or "").strip()
+        identifiant = (identifiant or "").strip()
+        if not service:
+            return False, "Le nom du service est requis."
+        cur = self._conn.execute(
+            "UPDATE accounts SET service = ?, identifiant = ?,"
+            " updated_at = ? WHERE id = ?",
+            (service, identifiant, time.time(), account_id),
+        )
+        self._conn.commit()
+        if cur.rowcount == 0:
+            return False, "Compte introuvable."
+        return True, "Compte mis à jour."
