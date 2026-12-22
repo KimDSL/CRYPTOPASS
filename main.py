@@ -384,11 +384,6 @@ class WelcomeScreen(Screen):
         self.btn_start.bind(on_release=self.on_start)
         root.add_widget(self.btn_start)
 
-        self.btn_add = create_button("Ajouter un compte", height=44,
-                                     font_size=14, icon="account-plus")
-        self.btn_add.bind(on_release=self.on_add_account)
-        root.add_widget(self.btn_add)
-
         self.btn_guest = create_button("Utiliser sans compte", height=44,
                                        font_size=14, icon="account")
         self.btn_guest.bind(on_release=self.on_guest)
@@ -410,12 +405,6 @@ class WelcomeScreen(Screen):
 
     def on_guest(self, instance):
         App.get_running_app().enter_vault()
-
-    def on_add_account(self, instance):
-        register = self.manager.get_screen("register")
-        register._came_from = "welcome"
-        register.set_new_user_mode(True)
-        self.manager.current = "register"
 
 
 class FeaturesScreen(Screen):
@@ -499,9 +488,6 @@ class FeaturesScreen(Screen):
         return holder
 
     def on_continue(self, instance):
-        register = self.manager.get_screen("register")
-        register._came_from = "features"
-        register.set_new_user_mode(False)
         self.manager.current = "register"
 
 
@@ -512,32 +498,18 @@ class RegisterScreen(Screen):
         super().__init__(**kwargs)
         root = BoxLayout(orientation="vertical", padding=dp(28), spacing=dp(12))
 
-        self._came_from = None
         header = self._header("Sécurisez votre coffre")
         root.add_widget(header)
 
-        self.lbl_desc = create_label(
+        root.add_widget(create_label(
             "Créez un mot de passe pour protéger vos comptes et vos "
             "paramètres cryptographiques.", 14, color_key="GREY",
-            halign="left")
-        root.add_widget(self.lbl_desc)
-
-        # Bloc visible uniquement en mode « nouvel utilisateur ».
-        self.field_email = create_input("Adresse e-mail")
-        self.field_username = create_input("Nom d'utilisateur")
-        self.box_new_user = BoxLayout(orientation="vertical",
-                                      size_hint=(1, None), height=0,
-                                      spacing=dp(8), opacity=0,
-                                      disabled=True)
-        self.box_new_user.add_widget(self.field_email)
-        self.box_new_user.add_widget(self.field_username)
-        root.add_widget(self.box_new_user)
+            halign="left"))
 
         self.field_password = self._password_field("Mot de passe")
         self.field_confirm = self._password_field("Confirmer le mot de passe")
         root.add_widget(self.field_password["row"])
         root.add_widget(self.field_confirm["row"])
-        self._new_user_mode = False
 
         self.lbl_strength = create_label("", 13, color_key="GREY",
                                          halign="left")
@@ -547,10 +519,10 @@ class RegisterScreen(Screen):
         self.status = create_status()
         root.add_widget(self.status)
 
-        self.btn_submit = create_button("Créer mon coffre", accent=True,
-                                        icon="shield-lock-outline")
-        self.btn_submit.bind(on_release=self.on_submit)
-        root.add_widget(self.btn_submit)
+        btn = create_button("Créer mon coffre", accent=True,
+                            icon="shield-lock-outline")
+        btn.bind(on_release=self.on_submit)
+        root.add_widget(btn)
         self.add_widget(root)
 
     def _header(self, title):
@@ -564,7 +536,6 @@ class RegisterScreen(Screen):
         label = create_label(title, 19, bold=True, halign="left")
         label.size_hint_x = 1
         header.add_widget(label)
-        self.header_label = label
         return header
 
     def _password_field(self, hint):
@@ -613,34 +584,8 @@ class RegisterScreen(Screen):
         self.lbl_strength.text = texts[score]
         self.lbl_strength.color = colors_[score]
 
-    def set_new_user_mode(self, mode):
-        """Mode « nouvel utilisateur » : e-mail + nom d'utilisateur."""
-        self._new_user_mode = mode
-        self.header_label.text = (
-            "Créer un compte" if mode else "Sécurisez votre coffre")
-        self.lbl_desc.text = (
-            "Créez votre profil utilisateur : vos identifiants et un "
-            "mot de passe pour protéger votre coffre local."
-            if mode else
-            "Créez un mot de passe pour protéger vos comptes et vos "
-            "paramètres cryptographiques.")
-        self.box_new_user.height = dp(112) if mode else 0
-        self.box_new_user.opacity = 1 if mode else 0
-        self.box_new_user.disabled = not mode
-        self.btn_submit.label_text.text = (
-            "Créer mon compte" if mode else "Créer mon coffre")
-        self._reset_fields()
-
-    def _reset_fields(self):
-        for field in (self.field_email, self.field_username,
-                      self.field_password["input"],
-                      self.field_confirm["input"]):
-            field.text = ""
-        self.lbl_strength.text = ""
-        self.status.text = ""
-
     def go_back(self, *_):
-        self.manager.current = self._came_from or "features"
+        self.manager.current = "features"
 
     def on_submit(self, instance):
         password = self.field_password["input"].text
@@ -654,33 +599,8 @@ class RegisterScreen(Screen):
             self.status.color = STATUS_ERROR
             return
 
-        if self._new_user_mode:
-            email = self.field_email.text.strip()
-            username = self.field_username.text.strip()
-            if not email or "@" not in email:
-                self.status.text = "Adresse e-mail invalide."
-                self.status.color = STATUS_ERROR
-                return
-            if not username:
-                self.status.text = "Le nom d'utilisateur est requis."
-                self.status.color = STATUS_ERROR
-                return
-            ok, message = App.get_running_app().db.register_user(
-                email, username, password)
-            self.status.text = message
-            self.status.color = STATUS_OK if ok else STATUS_ERROR
-            if ok:
-                login = self.manager.get_screen("login")
-                login.field_identifier.text = username
-                login.status.text = (
-                    "Compte créé avec succès. Connectez-vous.")
-                login.status.color = STATUS_OK
-                self._reset_fields()
-                self.manager.current = "login"
-            return
-
-        # Coffre principal : identifiants internes fixes, la protection
-        # repose sur le mot de passe (haché PBKDF2).
+        # Un seul profil local de coffre : identifiants internes fixes,
+        # la protection repose sur le mot de passe (haché PBKDF2).
         ok, message = App.get_running_app().db.register_user(
             "lara@laracrypt.local", "lara", password)
         self.status.text = message

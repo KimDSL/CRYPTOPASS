@@ -13,7 +13,6 @@ FONT_NAME = "MDI"
 # name -> point de code (chaîne hexadécimale du CSS officiel)
 GLYPHS = {
     "account": "F0004",
-    "account-plus": "F0012",
     "account-group": "F0849",
     "alert-circle": "F0028",
     "arrow-left": "F004D",
