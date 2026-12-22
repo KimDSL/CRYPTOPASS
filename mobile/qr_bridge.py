@@ -73,11 +73,12 @@ def build_share_payload(account: dict) -> dict:
 KDF_ITERATIONS = 200_000
 
 
-def encrypt_payload(payload: dict, password: str) -> dict:
+def encrypt_payload(payload: dict, password: str, kind: str = "share-enc") -> dict:
     """Chiffre un payload avec un mot de passe (Fernet + PBKDF2).
 
     Chiffrement authentifie : toute modification du QR code sera
-    detectee au dechiffrement.
+    detectee au dechiffrement. kind distingue les usages
+    ("share-enc" pour un partage, "transfer-enc" pour un transfert).
     """
     import base64
     from hashlib import pbkdf2_hmac
@@ -93,7 +94,7 @@ def encrypt_payload(payload: dict, password: str) -> dict:
     token = Fernet(base64.urlsafe_b64encode(key)).encrypt(data)
     return {
         "v": PAYLOAD_VERSION,
-        "type": "share-enc",
+        "type": kind,
         "kdf": "PBKDF2-HMAC-SHA256",
         "iterations": KDF_ITERATIONS,
         "salt": salt.hex(),
@@ -101,15 +102,19 @@ def encrypt_payload(payload: dict, password: str) -> dict:
     }
 
 
-def decrypt_payload(blob: dict, password: str) -> dict:
-    """Dechiffre un partage. Leve ValueError avec un message clair."""
+def decrypt_payload(blob: dict, password: str,
+                    kinds=("share-enc",)) -> dict:
+    """Dechiffre un partage ou un transfert. ValueError si probleme."""
     import base64
     from hashlib import pbkdf2_hmac
 
     from cryptography.fernet import Fernet, InvalidToken
 
-    if not isinstance(blob, dict) or blob.get("type") != "share-enc":
-        raise ValueError("Ce QR code n'est pas un partage LARACRYPT chiffre.")
+    label = ("transfert" if kinds == ("transfer-enc",) else "partage")
+    if not isinstance(blob, dict) or blob.get("type") not in kinds:
+        raise ValueError(
+            "Ce QR code n'est pas un " + label
+            + " LARACRYPT chiffre.")
     try:
         salt = bytes.fromhex(blob["salt"])
         iterations = int(blob.get("iterations", KDF_ITERATIONS))
@@ -121,13 +126,18 @@ def decrypt_payload(blob: dict, password: str) -> dict:
     try:
         data = fernet.decrypt(token)
     except InvalidToken as error:
-        raise ValueError("Mot de passe de partage incorrect.") from error
+        raise ValueError(
+            "Mot de passe de " + label + " incorrect.") from error
     try:
         payload = json.loads(data.decode("utf-8"))
     except Exception as error:
         raise ValueError("Contenu du partage illisible.") from error
     if not isinstance(payload, dict):
         raise ValueError("Contenu du partage illisible.")
+    if payload.get("type") == "transfer":
+        # Les comptes et leurs algorithmes sont valides par
+        # transfer.decrypt_transfer.
+        return payload
     if payload.get("algo") not in ("RSA", "ELGAMAL", "KNAPSACK"):
         raise ValueError("Algorithme inconnu dans le partage.")
     return payload

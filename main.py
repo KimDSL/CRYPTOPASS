@@ -32,6 +32,7 @@ from kivy.metrics import dp, sp
 from kivy.properties import NumericProperty
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.anchorlayout import AnchorLayout
+from kivy.uix.checkbox import CheckBox
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.filechooser import FileChooserIconView
@@ -51,6 +52,7 @@ from mobile.db import AppDatabase
 from mobile import otp_engine
 from mobile import verifier as otp_verifier
 from mobile import qr_bridge
+from mobile import transfer as qr_transfer
 from mobile import benchmark
 from mobile import icons
 
@@ -247,6 +249,25 @@ def create_option_card(icon_name, title, description, on_release=None):
         font_size=sp(22), color=colors["GREY"], size_hint=(None, 1),
         width=dp(28)))
     return card
+
+
+def create_password_field(hint):
+    """Champ mot de passe avec bascule afficher / masquer (icône œil)."""
+    row = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+    input_field = create_input(hint, password=True)
+    row.add_widget(input_field)
+    eye = create_glyph_button("eye", height=46, font_size=18)
+    eye.size_hint_x = None
+    eye.width = dp(48)
+    row.add_widget(eye)
+
+    def toggle(instance):
+        input_field.password = not input_field.password
+        eye.glyph_label.text = icons.glyph(
+            "eye-off" if input_field.password else "eye")
+
+    eye.bind(on_release=toggle)
+    return {"row": row, "input": input_field}
 
 
 def create_badge(algo):
@@ -980,6 +1001,7 @@ class SideMenu(FloatLayout):
         ("home", "Accueil", "__close"),
         ("plus", "Ajouter un compte", "__add"),
         ("qrcode", "Scanner un QR code", "scanner"),
+        ("swap-horizontal", "Transférer des comptes", "transfer"),
         ("speedometer", "Comparer les algorithmes", "algorithms"),
         ("shield-check", "Vérificateur cryptographique", "verifier"),
         ("theme-light-dark", "Thème clair / sombre", "__theme"),
@@ -1264,11 +1286,15 @@ class AddChoiceScreen(Screen):
         self.add_widget(root)
 
     def _go_scanner(self, *_args):
-        self.manager.get_screen("scanner").auto_import = False
+        scanner = self.manager.get_screen("scanner")
+        scanner.auto_import = False
+        scanner.scan_mode = "enroll"
         self.manager.current = "scanner"
 
     def _go_gallery(self, *_args):
-        self.manager.get_screen("scanner").auto_import = True
+        scanner = self.manager.get_screen("scanner")
+        scanner.auto_import = True
+        scanner.scan_mode = "enroll"
         self.manager.current = "scanner"
 
     def _go_manual(self, *_args):
@@ -1861,6 +1887,7 @@ class ScannerScreen(Screen):
         super().__init__(**kwargs)
         self.zbarcam = None
         self.auto_import = False
+        self.scan_mode = "enroll"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(10))
 
         header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
@@ -1981,7 +2008,18 @@ class ScannerScreen(Screen):
         self.handle_payload(payload)
 
     def handle_payload(self, payload):
-        """Route un QR lu : partage chiffré ou enrôlement direct."""
+        """Route un QR lu : transfert, partage chiffré ou enrôlement."""
+        if self.scan_mode == "transfer":
+            if payload.get("type") == "transfer-part":
+                receiver = self.manager.get_screen("transfer_import")
+                receiver.collect_fragment(payload)
+                self.manager.current = "transfer_import"
+            else:
+                self.status.text = (
+                    "QR code non reconnu : un transfert attend des QR "
+                    "codes de transfert LARACRYPT.")
+                self.status.color = STATUS_ERROR
+            return
         if payload.get("type") == "share-enc":
             self._ask_share_password(payload)
             return
@@ -2178,6 +2216,572 @@ class ImportPreviewScreen(Screen):
         self.status.color = STATUS_OK
         Clock.schedule_once(
             lambda *_: setattr(self.manager, "current", "vault"), 0.6)
+
+
+# ----------------------------------------------------------------------
+# Pages 14 a 19 : transfert hors ligne des comptes par QR codes
+# ----------------------------------------------------------------------
+
+
+class TransferScreen(Screen):
+    """Page 14 : choix exporter / importer."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "vault"))
+        header.add_widget(back)
+        label = create_label("Transférer des comptes", 18, bold=True,
+                             halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        root.add_widget(create_option_card(
+            "share-variant", "Exporter des comptes",
+            "Générer des QR codes chiffrés pour transférer vos comptes "
+            "vers un autre appareil.", self._go_export))
+        root.add_widget(create_option_card(
+            "download", "Importer des comptes",
+            "Scanner les QR codes d'un ancien appareil pour récupérer "
+            "vos comptes.", self._go_import))
+
+        root.add_widget(create_label(
+            "Le transfert fonctionne sans connexion Internet : les QR "
+            "codes seuls suffisent. Les données sont chiffrées avec un "
+            "mot de passe temporaire que vous choisissez.",
+            13, color_key="GREY", halign="left"))
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def _go_export(self, *_args):
+        self.manager.get_screen("transfer_export").refresh_accounts()
+        self.manager.current = "transfer_export"
+
+    def _go_import(self, *_args):
+        self.manager.get_screen("transfer_import").reset_state()
+        self.manager.current = "transfer_import"
+
+
+class TransferExportScreen(Screen):
+    """Page 15 : sélection des comptes à exporter."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.rows = {}
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "transfer"))
+        header.add_widget(back)
+        label = create_label("Sélectionner les comptes", 18, bold=True,
+                             halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        scroll = ScrollView()
+        self.list_box = BoxLayout(orientation="vertical", spacing=dp(8),
+                                  size_hint_y=None)
+        self.list_box.bind(minimum_height=self.list_box.setter("height"))
+        scroll.add_widget(self.list_box)
+        root.add_widget(scroll)
+
+        btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(48))
+        btn_all = create_button("Tout sélectionner", height=48,
+                                font_size=14, icon="checkbox-marked")
+        btn_all.bind(on_release=lambda *_: self._set_all(True))
+        btns.add_widget(btn_all)
+        btn_none = create_button("Tout désélectionner", height=48,
+                                 font_size=14, icon="checkbox-blank-outline")
+        btn_none.bind(on_release=lambda *_: self._set_all(False))
+        btns.add_widget(btn_none)
+        root.add_widget(btns)
+
+        self.btn_continue = create_button("Continuer", accent=True,
+                                          icon="chevron-right")
+        self.btn_continue.bind(on_release=self.on_continue)
+        root.add_widget(self.btn_continue)
+
+        self.status = create_status()
+        root.add_widget(self.status)
+        self.add_widget(root)
+
+    def refresh_accounts(self):
+        self.list_box.clear_widgets()
+        self.rows = {}
+        accounts = App.get_running_app().db.list_accounts()
+        for account in accounts:
+            row = BoxLayout(size_hint=(1, None), height=dp(48),
+                            spacing=dp(10))
+            box = CheckBox(active=True, size_hint=(None, 1), width=dp(40))
+            row.add_widget(box)
+            name = create_label(
+                f"{account['service']} · {account['identifiant'] or '—'}",
+                15, halign="left")
+            row.add_widget(name)
+            row.add_widget(create_badge(account["algo"]))
+            self.list_box.add_widget(row)
+            self.rows[account["id"]] = (box, account)
+
+    def _set_all(self, value):
+        for box, _account in self.rows.values():
+            box.active = value
+
+    def selected_accounts(self):
+        return [account for box, account in self.rows.values() if box.active]
+
+    def on_continue(self, *_args):
+        selected = self.selected_accounts()
+        if not selected:
+            self.status.text = (
+                "Sélectionnez au moins un compte à exporter.")
+            self.status.color = STATUS_ERROR
+            return
+        self.status.text = ""
+        self.manager.get_screen("transfer_pwd").prepare(selected)
+        self.manager.current = "transfer_pwd"
+
+
+class TransferPasswordScreen(Screen):
+    """Page 16 : mot de passe temporaire de transfert."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._accounts = []
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "transfer_export"))
+        header.add_widget(back)
+        label = create_label("Protéger votre transfert", 18, bold=True,
+                             halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        root.add_widget(create_label(
+            "Définissez un mot de passe temporaire pour protéger les "
+            "données de vos comptes.", 14, color_key="GREY",
+            halign="left"))
+
+        self.pwd_field = create_password_field("Mot de passe de transfert")
+        root.add_widget(self.pwd_field["row"])
+        self.pwd_field2 = create_password_field(
+            "Confirmer le mot de passe")
+        root.add_widget(self.pwd_field2["row"])
+
+        self.btn_encrypt = create_button("Chiffrer et continuer",
+                                         accent=True, icon="lock")
+        self.btn_encrypt.bind(on_release=self.on_encrypt)
+        root.add_widget(self.btn_encrypt)
+
+        self.status = create_status()
+        root.add_widget(self.status)
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def prepare(self, accounts):
+        self._accounts = accounts
+        self.pwd_field["input"].text = ""
+        self.pwd_field2["input"].text = ""
+        self.status.text = ""
+
+    def on_encrypt(self, *_args):
+        password = self.pwd_field["input"].text
+        confirm = self.pwd_field2["input"].text
+        if not password:
+            self.status.text = "Le mot de passe de transfert est requis."
+            self.status.color = STATUS_ERROR
+            return
+        if password != confirm:
+            self.status.text = (
+                "Les deux mots de passe ne correspondent pas.")
+            self.status.color = STATUS_ERROR
+            return
+        self.btn_encrypt.disabled = True
+        self.status.text = "Chiffrement et découpage en cours…"
+        self.status.color = theme_colors()["GREY"]
+        App.get_running_app().run_async(
+            qr_transfer.create_transfer, self._on_transfer_created,
+            self._accounts, password)
+
+    def _on_transfer_created(self, task):
+        self.btn_encrypt.disabled = False
+        if task.error is not None:
+            self.status.text = (
+                "Échec du transfert : " + str(task.error))
+            self.status.color = STATUS_ERROR
+            return
+        tid, fragments = task.result
+        self.status.text = ""
+        self.pwd_field["input"].text = ""
+        self.pwd_field2["input"].text = ""
+        self.manager.get_screen("transfer_show").open_fragments(
+            tid, fragments)
+        self.manager.current = "transfer_show"
+
+
+class TransferShowScreen(Screen):
+    """Page 17 : affichage des QR codes de transfert, un par un."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.tid = None
+        self.fragments = []
+        self.index = 0
+        self.dir_path = None
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "transfer"))
+        header.add_widget(back)
+        label = create_label("Transfert sécurisé", 18, bold=True,
+                             halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        self.lbl_progress = create_label("", 16, bold=True)
+        root.add_widget(self.lbl_progress)
+
+        self.qr_image = Image(size_hint=(1, 1), allow_stretch=True)
+        root.add_widget(self.qr_image)
+
+        btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(48))
+        self.btn_prev = create_button("Précédent", height=48, font_size=14,
+                                      icon="chevron-left")
+        self.btn_prev.bind(on_release=lambda *_: self._move(-1))
+        btns.add_widget(self.btn_prev)
+        self.btn_next = create_button("Suivant", height=48, font_size=14,
+                                      icon="chevron-right")
+        self.btn_next.bind(on_release=lambda *_: self._move(1))
+        btns.add_widget(self.btn_next)
+        root.add_widget(btns)
+
+        self.btn_done = create_button("Terminer", accent=True, icon="check")
+        self.btn_done.bind(on_release=self.on_done)
+        root.add_widget(self.btn_done)
+
+        self.status = create_status()
+        root.add_widget(self.status)
+        self.add_widget(root)
+
+    def open_fragments(self, tid, fragments):
+        self.tid = tid
+        self.fragments = fragments
+        self.index = 0
+        app = App.get_running_app()
+        self.dir_path = os.path.join(app.user_data_dir, "qr_transferts",
+                                     "transfert_" + tid)
+        os.makedirs(self.dir_path, exist_ok=True)
+        for fragment in fragments:
+            qr_bridge.encode_payload_png(
+                fragment, os.path.join(self.dir_path,
+                                       "transfert_%s_%d.png"
+                                       % (tid, fragment["seq"] + 1)))
+        self.status.text = (
+            "Images enregistrées dans : " + self.dir_path)
+        self.status.color = STATUS_OK
+        self._show()
+
+    def _show(self):
+        total = len(self.fragments)
+        fragment = self.fragments[self.index]
+        self.lbl_progress.text = (
+            f"Transfert {self.tid} : code {self.index + 1} sur {total}")
+        self.qr_image.source = os.path.join(
+            self.dir_path,
+            "transfert_%s_%d.png" % (self.tid, fragment["seq"] + 1))
+        self.qr_image.reload()
+        self.btn_prev.disabled = self.index == 0
+        self.btn_prev.opacity = 0 if self.index == 0 else 1
+        self.btn_next.disabled = self.index == total - 1
+
+    def _move(self, delta):
+        new_index = self.index + delta
+        if 0 <= new_index < len(self.fragments):
+            self.index = new_index
+            self._show()
+
+    def on_done(self, *_args):
+        self.manager.current = "vault"
+
+
+class TransferImportScreen(Screen):
+    """Page 18 : collecte des fragments puis dechiffrement."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.tid = None
+        self.total = None
+        self.collected = {}
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "transfer"))
+        header.add_widget(back)
+        label = create_label("Importer un transfert", 18, bold=True,
+                             halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        self.lbl_progress = create_label(
+            "Scannez les QR codes de transfert présentés par l'ancien "
+            "téléphone.", 14, color_key="GREY", halign="left")
+        root.add_widget(self.lbl_progress)
+
+        btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(48))
+        btn_scan = create_button("Scanner un QR", height=48, font_size=14,
+                                 icon="qrcode")
+        btn_scan.bind(on_release=self._go_scan)
+        btns.add_widget(btn_scan)
+        btn_gallery = create_button("Importer depuis la galerie",
+                                    height=48, font_size=14,
+                                    icon="image-multiple")
+        btn_gallery.bind(on_release=self._go_gallery)
+        btns.add_widget(btn_gallery)
+        root.add_widget(btns)
+
+        self.pwd_field = create_password_field(
+            "Mot de passe de transfert")
+        self.pwd_field["row"].height = 0
+        root.add_widget(self.pwd_field["row"])
+
+        self.btn_decrypt = create_button("Déchiffrer le transfert",
+                                         accent=True,
+                                         icon="lock-open-variant")
+        self.btn_decrypt.height = 0
+        self.btn_decrypt.size_hint_y = None
+        self.btn_decrypt.bind(on_release=self.on_decrypt)
+        self.btn_decrypt.disabled = True
+        self.btn_decrypt.opacity = 0
+        root.add_widget(self.btn_decrypt)
+
+        self.status = create_status()
+        root.add_widget(self.status)
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def reset_state(self):
+        self.tid = None
+        self.total = None
+        self.collected = {}
+        self.status.text = ""
+        self.pwd_field["input"].text = ""
+        self.pwd_field["row"].height = 0
+        self.btn_decrypt.height = 0
+        self.btn_decrypt.disabled = True
+        self.btn_decrypt.opacity = 0
+        self.lbl_progress.text = (
+            "Scannez les QR codes de transfert présentés par l'ancien "
+            "téléphone.")
+        self.lbl_progress.color = theme_colors()["GREY"]
+
+    def _go_scan(self, *_args):
+        scanner = self.manager.get_screen("scanner")
+        scanner.auto_import = False
+        scanner.scan_mode = "transfer"
+        self.manager.current = "scanner"
+
+    def _go_gallery(self, *_args):
+        scanner = self.manager.get_screen("scanner")
+        scanner.auto_import = True
+        scanner.scan_mode = "transfer"
+        self.manager.current = "scanner"
+
+    def collect_fragment(self, fragment):
+        tid = fragment.get("tid")
+        total = fragment.get("total")
+        seq = fragment.get("seq")
+        if self.tid is not None and tid != self.tid:
+            self.status.text = (
+                "Deux transferts différents ont été mélangés : "
+                "recommencez depuis le début.")
+            self.status.color = STATUS_ERROR
+            return
+        if not isinstance(total, int) or not isinstance(seq, int):
+            self.status.text = "Fragment de transfert invalide."
+            self.status.color = STATUS_ERROR
+            return
+        if self.tid is None:
+            self.tid = tid
+            self.total = total
+        self.collected[seq] = fragment
+        self.status.text = ""
+        received = len(self.collected)
+        if received < self.total:
+            missing = [str(i + 1) for i in range(self.total)
+                       if i not in self.collected]
+            self.lbl_progress.text = (
+                f"Transfert {self.tid} : {received} / {self.total} "
+                f"fragments reçus. Manquants : {', '.join(missing)}.")
+        else:
+            self.lbl_progress.text = (
+                f"Transfert {self.tid} : tous les fragments sont reçus "
+                f"({self.total} / {self.total}). Saisissez le mot de "
+                "passe de transfert.")
+            self.lbl_progress.color = STATUS_OK
+            self.pwd_field["row"].height = dp(52)
+            self.btn_decrypt.opacity = 1
+            self.btn_decrypt.disabled = False
+            self.btn_decrypt.height = dp(52)
+
+    def on_decrypt(self, *_args):
+        password = self.pwd_field["input"].text
+        if not password:
+            self.status.text = "Le mot de passe de transfert est requis."
+            self.status.color = STATUS_ERROR
+            return
+        self.btn_decrypt.disabled = True
+        self.status.text = "Déchiffrement du transfert…"
+        self.status.color = theme_colors()["GREY"]
+
+        def worker(fragments, pwd):
+            blob = qr_transfer.assemble_fragments(fragments)
+            return qr_transfer.decrypt_transfer(blob, pwd)
+
+        App.get_running_app().run_async(
+            worker, self._on_decrypted, list(self.collected.values()),
+            password)
+
+    def _on_decrypted(self, task):
+        if task.error is not None:
+            self.btn_decrypt.disabled = False
+            self.status.text = str(task.error)
+            self.status.color = STATUS_ERROR
+            return
+        payload = task.result
+        self.reset_state()
+        confirm = self.manager.get_screen("transfer_confirm")
+        confirm.open_accounts(payload["accounts"])
+        self.manager.current = "transfer_confirm"
+
+
+class TransferConfirmScreen(Screen):
+    """Page 19 : liste des comptes recus, conflits, importation."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._accounts = []
+        self._imported = False
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "transfer"))
+        header.add_widget(back)
+        label = create_label("Comptes prêts à être importés", 18,
+                             bold=True, halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        scroll = ScrollView()
+        self.list_box = BoxLayout(orientation="vertical", spacing=dp(8),
+                                  size_hint_y=None)
+        self.list_box.bind(minimum_height=self.list_box.setter("height"))
+        scroll.add_widget(self.list_box)
+        root.add_widget(scroll)
+
+        self.status = create_status()
+        root.add_widget(self.status)
+
+        btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(52))
+        self.btn_cancel = create_button("Annuler", icon="close")
+        self.btn_cancel.bind(on_release=lambda *_: setattr(
+            self.manager, "current", "vault"))
+        btns.add_widget(self.btn_cancel)
+        self.btn_import = create_button("Importer les comptes",
+                                        accent=True, icon="download")
+        self.btn_import.bind(on_release=self.on_import)
+        btns.add_widget(self.btn_import)
+        root.add_widget(btns)
+
+        self.add_widget(root)
+
+    def open_accounts(self, accounts):
+        self._accounts = accounts
+        self._imported = False
+        self.status.text = ""
+        self.btn_import.opacity = 1
+        self.btn_import.disabled = False
+        self.btn_import.height = dp(52)
+        self.btn_cancel.label_text.text = "Annuler"
+        self.list_box.clear_widgets()
+        for account in accounts:
+            row = BoxLayout(size_hint=(1, None), height=dp(48),
+                            spacing=dp(10))
+            row.add_widget(create_badge(account.get("algo", "RSA")))
+            duplicate = _find_duplicate_account(
+                account.get("service", ""),
+                account.get("identifiant", ""))
+            text = (f"{account.get('service', '')} · "
+                    f"{account.get('identifiant', '') or '—'}")
+            if duplicate is not None:
+                text += "  (déjà présent, sera ignoré)"
+            name = create_label(text, 14, halign="left")
+            if duplicate is not None:
+                name.color = STATUS_ERROR
+            row.add_widget(name)
+            self.list_box.add_widget(row)
+
+    def on_import(self, *_args):
+        if self._imported:
+            self.manager.current = "vault"
+            return
+        app = App.get_running_app()
+        added = 0
+        for account in self._accounts:
+            if _find_duplicate_account(account.get("service", ""),
+                                       account.get("identifiant", "")):
+                continue
+            account_id, message = app.db.add_account(
+                account.get("service", ""),
+                account.get("identifiant", ""),
+                account.get("algo", "RSA"), account.get("keys", {}))
+            if account_id is not None:
+                added += 1
+        self._imported = True
+        self.status.text = (
+            f"Vos comptes ont été importés avec succès "
+            f"({added} nouveau(x)).")
+        self.status.color = STATUS_OK
+        self.btn_import.opacity = 0
+        self.btn_import.height = 0
+        self.btn_cancel.label_text.text = "Retour à l'accueil"
 
 
 # ----------------------------------------------------------------------
@@ -2722,6 +3326,12 @@ class LARACRYPTApp(App):
         self.sm.add_widget(ShareQRScreen(name="account_share"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
         self.sm.add_widget(ImportPreviewScreen(name="account_import"))
+        self.sm.add_widget(TransferScreen(name="transfer"))
+        self.sm.add_widget(TransferExportScreen(name="transfer_export"))
+        self.sm.add_widget(TransferPasswordScreen(name="transfer_pwd"))
+        self.sm.add_widget(TransferShowScreen(name="transfer_show"))
+        self.sm.add_widget(TransferImportScreen(name="transfer_import"))
+        self.sm.add_widget(TransferConfirmScreen(name="transfer_confirm"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
         self.sm.current = "welcome"
@@ -2779,6 +3389,12 @@ class LARACRYPTApp(App):
         self.sm.add_widget(ShareQRScreen(name="account_share"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
         self.sm.add_widget(ImportPreviewScreen(name="account_import"))
+        self.sm.add_widget(TransferScreen(name="transfer"))
+        self.sm.add_widget(TransferExportScreen(name="transfer_export"))
+        self.sm.add_widget(TransferPasswordScreen(name="transfer_pwd"))
+        self.sm.add_widget(TransferShowScreen(name="transfer_show"))
+        self.sm.add_widget(TransferImportScreen(name="transfer_import"))
+        self.sm.add_widget(TransferConfirmScreen(name="transfer_confirm"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
         self.sm.current = current if self.sm.has_screen(current) else "welcome"
