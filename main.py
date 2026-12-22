@@ -1257,8 +1257,7 @@ class AddChoiceScreen(Screen):
                              icon="arrow-left")
         back.size_hint_x = None
         back.width = dp(110)
-        back.bind(on_release=lambda *_: setattr(self.manager, "current",
-                                                "vault"))
+        back.bind(on_release=lambda *_: _return_after_add(self.manager))
         header.add_widget(back)
         label = create_label("Ajouter un compte", 18, bold=True,
                              halign="left")
@@ -1315,7 +1314,7 @@ class AddAccountScreen(Screen):
         back = create_button("Retour", height=48, font_size=14, icon="arrow-left")
         back.size_hint_x = None
         back.width = dp(110)
-        back.bind(on_release=lambda *_: setattr(self.manager, "current", "vault"))
+        back.bind(on_release=lambda *_: _return_after_add(self.manager))
         header.add_widget(back)
         label = create_label("Saisir les détails du compte", 18, bold=True,
                              halign="left")
@@ -1404,7 +1403,7 @@ class AddAccountScreen(Screen):
         self.status.color = STATUS_OK
         self.field_service.text = ""
         self.field_identifiant.text = ""
-        Clock.schedule_once(lambda *_: setattr(self.manager, "current", "vault"), 0.4)
+        Clock.schedule_once(lambda *_: _return_after_add(self.manager), 0.4)
 
 
 # ----------------------------------------------------------------------
@@ -1895,7 +1894,7 @@ class ScannerScreen(Screen):
         back.size_hint_x = None
         back.width = dp(110)
         back.bind(on_release=lambda *_: self.manager.current and
-                  setattr(self.manager, "current", "vault"))
+                  setattr(self.manager, "current", _add_back_target()))
         header.add_widget(back)
         label = create_label("Scanner un code QR", 18, bold=True, halign="left")
         label.size_hint_x = 1
@@ -2102,6 +2101,22 @@ def _find_duplicate_account(service, identifiant):
     return None
 
 
+def _return_after_add(manager):
+    """Ramène à l'écran depuis lequel l'ajout de compte a été lancé."""
+    app = App.get_running_app()
+    target = getattr(app, "add_return_to", "vault") or "vault"
+    if target == "transfer_export":
+        manager.get_screen("transfer_export").refresh_accounts()
+    manager.current = target
+
+
+def _add_back_target():
+    """Écran précédent logique depuis le scanner en mode enrôlement."""
+    app = App.get_running_app()
+    if getattr(app, "add_return_to", "vault") == "transfer_export":
+        return "add_choice"
+    return "vault"
+
 class ImportPreviewScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -2114,8 +2129,7 @@ class ImportPreviewScreen(Screen):
                              icon="arrow-left")
         back.size_hint_x = None
         back.width = dp(110)
-        back.bind(on_release=lambda *_: setattr(self.manager, "current",
-                                                "vault"))
+        back.bind(on_release=lambda *_: _return_after_add(self.manager))
         header.add_widget(back)
         label = create_label("Aperçu du compte importé", 18, bold=True,
                              halign="left")
@@ -2197,7 +2211,7 @@ class ImportPreviewScreen(Screen):
 
     def on_cancel(self, *_args):
         self.pending = None
-        self.manager.current = "vault"
+        _return_after_add(self.manager)
 
     def on_import(self, *_args):
         if self.pending is None:
@@ -2215,7 +2229,7 @@ class ImportPreviewScreen(Screen):
             f"Compte « {payload.get('service', '')} » importé.")
         self.status.color = STATUS_OK
         Clock.schedule_once(
-            lambda *_: setattr(self.manager, "current", "vault"), 0.6)
+            lambda *_: _return_after_add(self.manager), 0.6)
 
 
 # ----------------------------------------------------------------------
@@ -2270,6 +2284,78 @@ class TransferScreen(Screen):
         self.manager.current = "transfer_import"
 
 
+class _TransferSelectCard(ButtonBehavior, BoxLayout):
+    """Carte de sélection : tout le rang est cliquable."""
+
+    def __init__(self, account, **kwargs):
+        super().__init__(orientation="horizontal", size_hint=(1, None),
+                         height=dp(64), padding=[dp(14), dp(10)],
+                         spacing=dp(12))
+        self.account = account
+        self.selected = True
+        self._accent = accent_color()
+        self._colors = theme_colors()
+
+        self.icon_holder = BoxLayout(size_hint=(None, 1), width=dp(44))
+
+        def paint_icon(widget, *args):
+            widget.canvas.before.clear()
+            with widget.canvas.before:
+                Color(*self._colors["FIELD"])
+                RoundedRectangle(pos=widget.pos, size=widget.size,
+                                 radius=[dp(12)])
+
+        self.icon_holder.bind(pos=paint_icon, size=paint_icon)
+        self.icon_holder.add_widget(Label(
+            text=icons.glyph("account"), font_name=icons.FONT_NAME,
+            font_size=sp(22), color=self._accent))
+        self.add_widget(self.icon_holder)
+
+        name = account['service']
+        if account['identifiant']:
+            name += " · " + account['identifiant']
+        self.lbl_name = create_label(name, 15, halign="left")
+        self.add_widget(self.lbl_name)
+
+        self.add_widget(create_badge(account['algo']))
+
+        self.lbl_check = Label(text=icons.glyph("checkbox-marked"),
+                               font_name=icons.FONT_NAME, font_size=sp(26),
+                               color=self._accent, size_hint=(None, 1),
+                               width=dp(34))
+        self.add_widget(self.lbl_check)
+
+        self.bind(pos=self._paint, size=self._paint)
+        self._apply_state()
+
+    def _paint(self, *args):
+        self.canvas.before.clear()
+        with self.canvas.before:
+            if self.selected:
+                Color(self._accent[0], self._accent[1], self._accent[2],
+                      0.14)
+                RoundedRectangle(pos=self.pos, size=self.size,
+                                 radius=[dp(14)])
+                Color(*self._accent)
+                Line(rounded_rectangle=(self.x, self.y, self.width,
+                                        self.height, dp(14)), width=1.4)
+            else:
+                Color(*self._colors["CARD"])
+                RoundedRectangle(pos=self.pos, size=self.size,
+                                 radius=[dp(14)])
+                Color(*self._colors["BORDER"])
+                Line(rounded_rectangle=(self.x, self.y, self.width,
+                                        self.height, dp(14)), width=1.0)
+
+    def _apply_state(self):
+        if self.selected:
+            self.lbl_check.text = icons.glyph("checkbox-marked")
+            self.lbl_check.color = self._accent
+        else:
+            self.lbl_check.text = icons.glyph("checkbox-blank-outline")
+            self.lbl_check.color = self._colors["GREY"]
+        self._paint()
+
 class TransferExportScreen(Screen):
     """Page 15 : sélection des comptes à exporter."""
 
@@ -2307,8 +2393,16 @@ class TransferExportScreen(Screen):
         btn_none = create_button("Tout désélectionner", height=48,
                                  font_size=14, icon="checkbox-blank-outline")
         btn_none.bind(on_release=lambda *_: self._set_all(False))
-        btns.add_widget(btn_none)
+        root.add_widget(btn_none)
         root.add_widget(btns)
+
+        self.lbl_count = create_label("", 13, color_key="GREY")
+        root.add_widget(self.lbl_count)
+
+        btn_add = create_button("Ajouter un compte", height=48,
+                                font_size=14, icon="plus")
+        btn_add.bind(on_release=self._go_add_account)
+        root.add_widget(btn_add)
 
         self.btn_continue = create_button("Continuer", accent=True,
                                           icon="chevron-right")
@@ -2324,24 +2418,40 @@ class TransferExportScreen(Screen):
         self.rows = {}
         accounts = App.get_running_app().db.list_accounts()
         for account in accounts:
-            row = BoxLayout(size_hint=(1, None), height=dp(48),
-                            spacing=dp(10))
-            box = CheckBox(active=True, size_hint=(None, 1), width=dp(40))
-            row.add_widget(box)
-            name = create_label(
-                f"{account['service']} · {account['identifiant'] or '—'}",
-                15, halign="left")
-            row.add_widget(name)
-            row.add_widget(create_badge(account["algo"]))
-            self.list_box.add_widget(row)
-            self.rows[account["id"]] = (box, account)
+            card = _TransferSelectCard(account)
+            card.bind(on_release=self._toggle_row)
+            self.list_box.add_widget(card)
+            self.rows[account['id']] = (card, account)
+        self._update_count()
 
     def _set_all(self, value):
-        for box, _account in self.rows.values():
-            box.active = value
+        for card, _account in self.rows.values():
+            card.selected = value
+            card._apply_state()
+        self._update_count()
 
     def selected_accounts(self):
-        return [account for box, account in self.rows.values() if box.active]
+        return [account for card, account in self.rows.values()
+                if card.selected]
+
+    def _toggle_row(self, card):
+        card.selected = not card.selected
+        card._apply_state()
+        self._update_count()
+
+    def _update_count(self):
+        total = len(self.rows)
+        selected = len(self.selected_accounts())
+        if not total:
+            self.lbl_count.text = "Aucun compte enregistré."
+        else:
+            self.lbl_count.text = (
+                "%d compte(s) sélectionné(s) sur %d"
+                % (selected, total))
+
+    def _go_add_account(self, *_args):
+        App.get_running_app().add_return_to = "transfer_export"
+        self.manager.current = "add_choice"
 
     def on_continue(self, *_args):
         selected = self.selected_accounts()
@@ -3307,6 +3417,7 @@ class LARACRYPTApp(App):
     def build(self):
         self.executor = ThreadPoolExecutor(max_workers=2)
         self.db = AppDatabase(os.path.join(self.user_data_dir, "laracrypt.db"))
+        self.add_return_to = "vault"
         self._load_settings()
         self._apply_window_theme()
 
