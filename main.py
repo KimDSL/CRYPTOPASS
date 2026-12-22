@@ -29,6 +29,7 @@ from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.metrics import dp, sp
+from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -195,6 +196,56 @@ def create_glyph_button(icon_name, height=46, font_size=20, accent=False):
     """Bouton contenant uniquement une icône."""
     return create_button("", height=height, font_size=font_size,
                          accent=accent, icon=icon_name)
+
+
+def create_option_card(icon_name, title, description, on_release=None):
+    """Grande carte cliquable : icône encadrée, titre, description, flèche."""
+    colors = theme_colors()
+
+    class _OptionCard(ButtonBehavior, BoxLayout):
+        pass
+
+    card = _OptionCard(orientation="horizontal", size_hint=(1, None),
+                       height=dp(84), padding=[dp(14), dp(12)],
+                       spacing=dp(14))
+    if on_release is not None:
+        card.bind(on_release=on_release)
+
+    def paint(widget, *args):
+        widget.canvas.before.clear()
+        with widget.canvas.before:
+            Color(*colors["CARD"])
+            RoundedRectangle(pos=widget.pos, size=widget.size,
+                             radius=[dp(16)])
+
+    card.bind(pos=paint, size=paint)
+
+    icon_holder = BoxLayout(size_hint=(None, 1), width=dp(52))
+
+    def paint_icon(widget, *args):
+        widget.canvas.before.clear()
+        with widget.canvas.before:
+            Color(*colors["FIELD"])
+            RoundedRectangle(pos=widget.pos, size=widget.size,
+                             radius=[dp(14)])
+
+    icon_holder.bind(pos=paint_icon, size=paint_icon)
+    icon_holder.add_widget(Label(
+        text=icons.glyph(icon_name), font_name=icons.FONT_NAME,
+        font_size=sp(24), color=accent_color()))
+    card.add_widget(icon_holder)
+
+    texts = BoxLayout(orientation="vertical", spacing=dp(2))
+    texts.add_widget(create_label(title, 15, bold=True, halign="left"))
+    texts.add_widget(create_label(description, 12, color_key="GREY",
+                                  halign="left"))
+    card.add_widget(texts)
+
+    card.add_widget(Label(
+        text=icons.glyph("chevron-right"), font_name=icons.FONT_NAME,
+        font_size=sp(22), color=colors["GREY"], size_hint=(None, 1),
+        width=dp(28)))
+    return card
 
 
 def create_badge(algo):
@@ -1133,32 +1184,7 @@ class VaultScreen(Screen):
         self.manager.current = "account_details"
 
     def open_add_sheet(self, instance):
-        content = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(14))
-        content.add_widget(create_label("Ajouter un compte", 18, bold=True,
-                                        halign="left"))
-
-        btn_scan = create_button("Scanner un code QR", accent=True,
-                                 icon="qrcode")
-        btn_scan.bind(on_release=lambda *_: self._go(popup, "scanner"))
-        content.add_widget(btn_scan)
-
-        btn_manual = create_button("Saisir une clé de configuration",
-                                   icon="keyboard")
-        btn_manual.bind(on_release=lambda *_: self._go(popup, "add_account"))
-        content.add_widget(btn_manual)
-
-        btn_cancel = create_button("Annuler", height=42, font_size=14,
-                                   icon="close")
-        btn_cancel.bind(on_release=popup.dismiss)
-        content.add_widget(btn_cancel)
-
-        popup = Popup(title="Ajouter un compte", content=content,
-                      size_hint=(0.85, 0.45))
-        popup.open()
-
-    def _go(self, popup, screen_name):
-        popup.dismiss()
-        self.manager.current = screen_name
+        self.manager.current = "add_choice"
 
     def open_menu(self, instance):
         if self.side_menu.parent is None:
@@ -1190,6 +1216,62 @@ class VaultScreen(Screen):
         app = App.get_running_app()
         app.rebuild_interface()
         app.sm.current = "login" if app.db.has_users() else "welcome"
+
+
+# ----------------------------------------------------------------------
+# Page 10 : choix du mode d'ajout d'un compte
+# ----------------------------------------------------------------------
+
+
+class AddChoiceScreen(Screen):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "vault"))
+        header.add_widget(back)
+        label = create_label("Ajouter un compte", 18, bold=True,
+                             halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        root.add_widget(create_label(
+            "Choisissez comment ajouter ce compte dans LARACRYPT.",
+            14, color_key="GREY", halign="left"))
+
+        root.add_widget(create_option_card(
+            "qrcode", "Scanner un code QR",
+            "Utilisez l'appareil photo pour scanner un QR code LARACRYPT.",
+            self._go_scanner))
+        root.add_widget(create_option_card(
+            "image-multiple", "Importer depuis la galerie",
+            "Choisissez une image contenant un QR code LARACRYPT.",
+            self._go_gallery))
+        root.add_widget(create_option_card(
+            "keyboard", "Saisir les détails du compte",
+            "Configurez le compte manuellement et choisissez son algorithme.",
+            self._go_manual))
+
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def _go_scanner(self, *_args):
+        self.manager.get_screen("scanner").auto_import = False
+        self.manager.current = "scanner"
+
+    def _go_gallery(self, *_args):
+        self.manager.get_screen("scanner").auto_import = True
+        self.manager.current = "scanner"
+
+    def _go_manual(self, *_args):
+        self.manager.current = "add_account"
 
 
 # ----------------------------------------------------------------------
@@ -1736,6 +1818,7 @@ class ScannerScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.zbarcam = None
+        self.auto_import = False
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(10))
 
         header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
@@ -1769,6 +1852,9 @@ class ScannerScreen(Screen):
 
     def on_pre_enter(self, *args):
         self.status.text = ""
+        if self.auto_import:
+            self.auto_import = False
+            Clock.schedule_once(lambda *_: self.open_filechooser(None), 0.3)
         if qr_bridge.has_decoder():
             self._try_start_camera()
         else:
@@ -2398,6 +2484,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(LoginScreen(name="login"))
         self.sm.add_widget(VaultScreen(name="vault"))
         self.sm.add_widget(AddAccountScreen(name="add_account"))
+        self.sm.add_widget(AddChoiceScreen(name="add_choice"))
         self.sm.add_widget(AccountDetailsScreen(name="account_details"))
         self.sm.add_widget(EditAccountScreen(name="account_edit"))
         self.sm.add_widget(ShareQRScreen(name="account_share"))
@@ -2453,6 +2540,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(LoginScreen(name="login"))
         self.sm.add_widget(VaultScreen(name="vault"))
         self.sm.add_widget(AddAccountScreen(name="add_account"))
+        self.sm.add_widget(AddChoiceScreen(name="add_choice"))
         self.sm.add_widget(AccountDetailsScreen(name="account_details"))
         self.sm.add_widget(EditAccountScreen(name="account_edit"))
         self.sm.add_widget(ShareQRScreen(name="account_share"))
