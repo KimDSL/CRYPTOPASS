@@ -148,8 +148,8 @@ def create_button(text, height=52, font_size=16, accent=False, icon=None):
     )
 
     def paint(widget, *args):
-        widget.canvas.clear()
-        with widget.canvas:
+        widget.canvas.before.clear()
+        with widget.canvas.before:
             Color(*(accent_color() if accent else colors["CARD"]))
             RoundedRectangle(pos=widget.pos, size=widget.size, radius=[dp(height / 2)])
 
@@ -168,8 +168,9 @@ def create_button(text, height=52, font_size=16, accent=False, icon=None):
         row.add_widget(text_label)
 
         def sync_row(*_args):
-            row.width = (glyph_label.texture_size[0] + dp(8)
-                         + text_label.texture_size[0])
+            glyph_label.width = glyph_label.texture_size[0]
+            text_label.width = text_label.texture_size[0]
+            row.width = glyph_label.width + dp(8) + text_label.width
             row.height = max(glyph_label.texture_size[1],
                              text_label.texture_size[1])
 
@@ -178,6 +179,10 @@ def create_button(text, height=52, font_size=16, accent=False, icon=None):
         content = AnchorLayout()
         content.add_widget(row)
         btn.add_widget(content)
+        content.size = btn.size
+        content.pos = btn.pos
+        btn.bind(pos=content.setter("pos"),
+                 size=content.setter("size"))
         btn.label_text = text_label
         btn.glyph_label = glyph_label
 
@@ -313,7 +318,7 @@ class WelcomeScreen(Screen):
         self.add_widget(root)
 
     def on_pre_enter(self, *args):
-        self.btn_start.text = (
+        self.btn_start.label_text.text = (
             "Se connecter" if App.get_running_app().db.has_users() else "Commencer"
         )
 
