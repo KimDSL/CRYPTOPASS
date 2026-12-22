@@ -19,8 +19,10 @@ Persistance : SQLite locale (aucun serveur, aucune base distante).
 
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
+from kivy.animation import Animation
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
@@ -41,7 +43,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
-from kivy.graphics import Color, Ellipse, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Rectangle, RoundedRectangle
 
 from mobile.db import AppDatabase
 from mobile import otp_engine
@@ -888,25 +890,109 @@ class AccountCard(BoxLayout):
 
     def refresh(self, force=False):
         t = otp_engine.time_counter()
-        if not force and t == self.last_counter:
-            remaining = otp_engine.remaining_seconds()
-            self.bar.set_fraction(remaining / otp_engine.WINDOW_SECONDS)
-            return
+        if force or t != self.last_counter:
+            self.last_counter = t
+            try:
+                result = otp_engine.generate_otp(self.account["algo"],
+                                                 self.account["keys"], t)
+            except Exception:
+                self.lbl_code.text = "erreur"
+                return
 
-        self.last_counter = t
-        try:
-            result = otp_engine.generate_otp(self.account["algo"],
-                                             self.account["keys"], t)
-        except Exception:
-            self.lbl_code.text = "erreur"
-            return
+            code = result["otp"]
+            self.lbl_code.text = f"{code[:3]} {code[3:]}"
+            self.elapsed_ms = result["elapsed_ms"]
 
-        code = result["otp"]
-        self.lbl_code.text = f"{code[:3]} {code[3:]}"
-        remaining = result["remaining_sec"]
+        # Fraction continue, synchronisee sur l'horloge reelle.
+        remaining = (otp_engine.WINDOW_SECONDS
+                     - (time.time() % otp_engine.WINDOW_SECONDS))
         self.bar.set_fraction(remaining / otp_engine.WINDOW_SECONDS)
-        self.lbl_meta.text = (f"{self.account['identifiant']}  ·  "
-                              f"{result['elapsed_ms']:.2f} ms  ·  {remaining} s")
+        if getattr(self, "elapsed_ms", None) is not None:
+            self.lbl_meta.text = (f"{self.account['identifiant']}  ·  "
+                                  f"{self.elapsed_ms:.2f} ms  ·  "
+                                  f"{remaining:.1f} s")
+
+
+class SideMenu(FloatLayout):
+    """Menu lateral glissant (page 9 du cahier UI/UX)."""
+
+    ITEMS = [
+        ("home", "Accueil", "__close"),
+        ("plus", "Ajouter un compte", "__add"),
+        ("qrcode", "Scanner un QR code", "scanner"),
+        ("speedometer", "Comparer les algorithmes", "algorithms"),
+        ("shield-check", "Vérificateur cryptographique", "verifier"),
+        ("theme-light-dark", "Thème clair / sombre", "__theme"),
+    ]
+
+    def __init__(self, on_action, **kwargs):
+        super().__init__(**kwargs)
+        self._on_action = on_action
+
+        dim = Button(
+            size_hint=(1, 1), background_normal="",
+            background_down="", background_color=(0, 0, 0, 0),
+        )
+        dim.bind(on_release=lambda *_: self.close())
+        self.add_widget(dim)
+
+        self.panel = BoxLayout(orientation="vertical", padding=dp(16),
+                               spacing=dp(6), size_hint=(None, 1),
+                               width=dp(280), pos=(-dp(280), 0))
+
+        def paint(widget, *args):
+            widget.canvas.before.clear()
+            with widget.canvas.before:
+                Color(*theme_colors()["CARD"])
+                Rectangle(pos=widget.pos, size=widget.size)
+
+        self.panel.bind(pos=paint, size=paint)
+
+        header = BoxLayout(orientation="vertical", size_hint=(1, None),
+                           height=dp(72), spacing=dp(4))
+        header.add_widget(create_label("LARACRYPT", 20, bold=True,
+                                       halign="left"))
+        header.add_widget(create_label("Coffre déverrouillé", 13,
+                                       color_key="GREY", halign="left"))
+        self.panel.add_widget(header)
+
+        for icon_name, label_text, target in self.ITEMS:
+            item = create_button(label_text, height=46, font_size=14,
+                                 icon=icon_name)
+            item.bind(on_release=lambda *_a, tg=target: self._choose(tg))
+            self.panel.add_widget(item)
+
+        self.panel.add_widget(Label(size_hint=(1, 1)))
+
+        self.panel.add_widget(create_label("Version 1.0", 12,
+                                           color_key="GREY",
+                                           halign="left"))
+        btn_lock = create_button("Verrouiller le coffre", height=46,
+                                 font_size=14, icon="lock")
+        btn_lock.bind(on_release=lambda *_: self._choose("__lock"))
+        self.panel.add_widget(btn_lock)
+
+        self.add_widget(self.panel)
+
+    def _choose(self, target):
+        self.close()
+        self._on_action(target)
+
+    def open(self):
+        Animation(x=0, duration=0.2, transition="out_quad").start(
+            self.panel)
+
+    def close(self):
+        panel = self.panel
+        anim = Animation(x=-panel.width, duration=0.15,
+                         transition="in_quad")
+        anim.bind(on_complete=lambda *_: self._remove())
+        anim.start(panel)
+
+    def _remove(self):
+        parent = self.parent
+        if parent is not None:
+            parent.remove_widget(self)
 
 
 class VaultScreen(Screen):
@@ -916,37 +1002,15 @@ class VaultScreen(Screen):
                                      spacing=dp(10))
 
         appbar = BoxLayout(size_hint=(1, None), height=dp(54), spacing=dp(10))
+        btn_menu = create_glyph_button("menu", height=46, font_size=22)
+        btn_menu.size_hint_x = None
+        btn_menu.width = dp(48)
+        btn_menu.bind(on_release=self.open_menu)
+        appbar.add_widget(btn_menu)
         title = create_label("LARACRYPT", 22, bold=True, halign="left")
         title.size_hint_x = 1
         appbar.add_widget(title)
-
-        btn_theme = create_button("Thème", height=46, font_size=12,
-                                  icon="theme-light-dark")
-        btn_theme.size_hint_x = None
-        btn_theme.width = dp(104)
-        btn_theme.bind(on_release=self.toggle_theme)
-        appbar.add_widget(btn_theme)
         self.root_layout.add_widget(appbar)
-
-        actions_row = BoxLayout(size_hint=(1, None), height=dp(48),
-                                spacing=dp(8))
-        btn_bench = create_button("Comparer", height=46, font_size=13,
-                                  icon="speedometer")
-        btn_bench.bind(on_release=lambda *_: setattr(self.manager, "current",
-                                                     "algorithms"))
-        actions_row.add_widget(btn_bench)
-
-        btn_verifier = create_button("Vérifier", height=46, font_size=13,
-                                     icon="shield-check")
-        btn_verifier.bind(on_release=lambda *_: setattr(self.manager, "current",
-                                                        "verifier"))
-        actions_row.add_widget(btn_verifier)
-
-        btn_lock = create_button("Verrouiller", height=46, font_size=13,
-                                 icon="lock")
-        btn_lock.bind(on_release=self.lock_app)
-        actions_row.add_widget(btn_lock)
-        self.root_layout.add_widget(actions_row)
 
         search_row = BoxLayout(size_hint=(1, None), height=dp(46),
                                spacing=dp(8))
@@ -981,11 +1045,12 @@ class VaultScreen(Screen):
 
         self.cards = []
         self._tick_event = None
+        self.side_menu = SideMenu(self.on_menu_action)
 
     def on_pre_enter(self, *args):
         self.rebuild()
         if self._tick_event is None:
-            self._tick_event = Clock.schedule_interval(self.tick, 1)
+            self._tick_event = Clock.schedule_interval(self.tick, 0.1)
 
     def on_leave(self, *args):
         if self._tick_event is not None:
@@ -1071,6 +1136,26 @@ class VaultScreen(Screen):
     def _go(self, popup, screen_name):
         popup.dismiss()
         self.manager.current = screen_name
+
+    def open_menu(self, instance):
+        if self.side_menu.parent is None:
+            self.add_widget(self.side_menu)
+        self.side_menu.panel.x = -self.side_menu.panel.width
+        self.side_menu.open()
+
+    def on_menu_action(self, target):
+        if target == "__close":
+            return
+        if target == "__add":
+            self.open_add_sheet(None)
+            return
+        if target == "__theme":
+            self.toggle_theme(None)
+            return
+        if target == "__lock":
+            self.lock_app(None)
+            return
+        self.manager.current = target
 
     def toggle_theme(self, instance):
         app = App.get_running_app()
