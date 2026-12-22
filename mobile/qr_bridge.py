@@ -161,9 +161,26 @@ def decode_image_file(image_path: str):
         return None
 
     for result in results:
-        payload = parse_payload(result.data)
+        payload = parse_any_payload(result.data)
         if payload is not None:
             return payload
+    return None
+
+
+def parse_any_payload(raw):
+    """Renvoie le dict JSON de version connue, sans valider les champs.
+
+    Sert à router un QR lu : enrôlement direct ou partage chiffré
+    (type "share-enc"). Renvoie None si ce n'est pas du JSON valable.
+    """
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        payload = json.loads(raw)
+    except Exception:
+        return None
+    if isinstance(payload, dict) and payload.get("v") == PAYLOAD_VERSION:
+        return payload
     return None
 
 

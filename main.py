@@ -29,6 +29,7 @@ from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.metrics import dp, sp
+from kivy.properties import NumericProperty
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
@@ -44,7 +45,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
-from kivy.graphics import Color, Ellipse, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 
 from mobile.db import AppDatabase
 from mobile import otp_engine
@@ -1343,6 +1344,13 @@ class AddAccountScreen(Screen):
             self.status.color = STATUS_ERROR
             return
 
+        identifiant = self.field_identifiant.text.strip()
+        if _find_duplicate_account(service, identifiant) is not None:
+            self.status.text = (
+                "Un compte identique (service et identifiant) existe déjà.")
+            self.status.color = STATUS_ERROR
+            return
+
         algo = self._algo_from_spinner()
         self._pending = (service, identifiant, algo)
         self.status.text = f"Génération des clés {ALGO_LABELS[algo]}…"
@@ -1814,6 +1822,40 @@ class ShareQRScreen(Screen):
         self.manager.current = "account_details"
 
 
+class ScanFrame(FloatLayout):
+    """Cadre de scan : coins arrondis et ligne horizontale animée."""
+
+    scan_y = NumericProperty(0.0)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        with self.canvas:
+            self._frame_color = Color(*accent_color())
+            self._frame = Line(rounded_rectangle=(0, 0, 0, 0, dp(12)),
+                               width=dp(1.5))
+            self._line_color = Color(*accent_color())
+            self._scan_line = Line(points=[], width=dp(2))
+        self.bind(pos=self._sync, size=self._sync, scan_y=self._sync)
+        anim = Animation(scan_y=1.0, duration=1.4, transition="in_out_sine")
+        anim += Animation(scan_y=0.0, duration=1.4, transition="in_out_sine")
+        anim.repeat = True
+        self._anim = anim
+
+    def on_parent(self, *_args):
+        if self.parent is not None:
+            self._anim.start(self)
+        else:
+            self._anim.cancel(self)
+
+    def _sync(self, *_args):
+        side = min(self.width, self.height) * 0.72
+        x = self.center_x - side / 2
+        y = self.center_y - side / 2
+        self._frame.rounded_rectangle = (x, y, side, side, dp(12))
+        line_y = y + self.scan_y * side
+        self._scan_line.points = [x + dp(8), line_y, x + side - dp(8), line_y]
+
+
 class ScannerScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -1873,6 +1915,7 @@ class ScannerScreen(Screen):
             self.zbarcam = ZBarCam()
             self.zbarcam.bind(symbols=self._on_symbols)
             self.camera_slot.add_widget(self.zbarcam)
+            self.camera_slot.add_widget(ScanFrame())
         except Exception:
             self.zbarcam = None
             self.lbl_hint.text = (
@@ -1890,11 +1933,13 @@ class ScannerScreen(Screen):
 
     def _on_symbols(self, widget, symbols):
         for symbol in symbols:
-            payload = qr_bridge.parse_payload(symbol.data)
+            payload = qr_bridge.parse_any_payload(symbol.data)
             if payload is not None:
                 self._stop_camera()
-                self.enroll_payload(payload)
+                self.handle_payload(payload)
                 return
+        self.status.text = "QR code non reconnu : ce n'est pas un format LARACRYPT."
+        self.status.color = STATUS_ERROR
 
     def open_filechooser(self, instance):
         chooser = FileChooserIconView(filters=["*.png", "*.jpg", "*.jpeg"],
@@ -1928,24 +1973,211 @@ class ScannerScreen(Screen):
 
         payload = qr_bridge.decode_image_file(selection[0])
         if payload is None:
-            self.status.text = "Aucun code QR d'enrôlement détecté dans l'image."
+            self.status.text = (
+                "Aucun code QR LARACRYPT détecté dans cette image.")
             self.status.color = STATUS_ERROR
             return
 
-        self.enroll_payload(payload)
+        self.handle_payload(payload)
 
-    def enroll_payload(self, payload):
+    def handle_payload(self, payload):
+        """Route un QR lu : partage chiffré ou enrôlement direct."""
+        if payload.get("type") == "share-enc":
+            self._ask_share_password(payload)
+            return
+        if not payload.get("service") or not isinstance(
+                payload.get("keys"), dict):
+            self.status.text = (
+                "QR code non reconnu : paramètres LARACRYPT manquants.")
+            self.status.color = STATUS_ERROR
+            return
+        preview = self.manager.get_screen("account_import")
+        preview.open_payload(payload)
+        self.manager.current = "account_import"
+
+    def _ask_share_password(self, blob):
+        """Demande le mot de passe de partage puis déchiffre le QR."""
+        content = BoxLayout(orientation="vertical", padding=dp(16),
+                            spacing=dp(12))
+        content.add_widget(create_label(
+            "Ce QR code est un partage chiffré.\n"
+            "Saisissez le mot de passe de partage.", 14, halign="left"))
+        input_field = create_input("Mot de passe de partage", password=True)
+        content.add_widget(input_field)
+        lbl_status = create_status()
+        content.add_widget(lbl_status)
+
+        btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(48))
+        btn_cancel = create_button("Annuler", icon="close")
+        btn_ok = create_button("Déchiffrer", accent=True, icon="lock-open-variant")
+        btns.add_widget(btn_cancel)
+        btns.add_widget(btn_ok)
+        content.add_widget(btns)
+
+        popup = Popup(title="Partage chiffré", content=content,
+                      size_hint=(0.85, 0.5))
+        btn_cancel.bind(on_release=popup.dismiss)
+
+        def start_decrypt(_btn):
+            password = input_field.text
+            if not password:
+                lbl_status.text = "Le mot de passe est requis."
+                lbl_status.color = STATUS_ERROR
+                return
+            lbl_status.text = "Déchiffrement…"
+            lbl_status.color = theme_colors()["GREY"]
+            btn_ok.disabled = True
+            App.get_running_app().run_async(
+                qr_bridge.decrypt_payload, self._on_share_decrypted,
+                blob, password, popup, btn_ok, lbl_status)
+
+        btn_ok.bind(on_release=start_decrypt)
+        popup.open()
+
+    def _on_share_decrypted(self, task, popup, btn_ok, lbl_status):
+        btn_ok.disabled = False
+        if task.error is not None:
+            lbl_status.text = str(task.error)
+            lbl_status.color = STATUS_ERROR
+            return
+        popup.dismiss()
+        self.status.text = ""
+        preview = self.manager.get_screen("account_import")
+        preview.open_payload(task.result)
+        self.manager.current = "account_import"
+
+# ----------------------------------------------------------------------
+# Page 12 : apercu d'un compte avant importation
+# ----------------------------------------------------------------------
+
+
+def _find_duplicate_account(service, identifiant):
+    """Renvoie le compte existant identique (service + identifiant), sinon None."""
+    app = App.get_running_app()
+    service_clean = (service or "").strip().lower()
+    ident_clean = (identifiant or "").strip().lower()
+    for account in app.db.list_accounts():
+        if (account["service"].strip().lower() == service_clean
+                and (account["identifiant"] or "").strip().lower()
+                == ident_clean):
+            return account
+    return None
+
+
+class ImportPreviewScreen(Screen):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.pending = None
+        root = BoxLayout(orientation="vertical", padding=dp(24),
+                         spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "vault"))
+        header.add_widget(back)
+        label = create_label("Aperçu du compte importé", 18, bold=True,
+                             halign="left")
+        header.add_widget(label)
+        root.add_widget(header)
+
+        scroll = ScrollView()
+        body = BoxLayout(orientation="vertical", spacing=dp(12),
+                         size_hint_y=None)
+        body.bind(minimum_height=body.setter("height"))
+        scroll.add_widget(body)
+
+        body.add_widget(section_title("Nom du service"))
+        self.lbl_service = create_label("", 16, bold=True, halign="left")
+        body.add_widget(self.lbl_service)
+
+        body.add_widget(section_title("Identifiant"))
+        self.lbl_identifiant = create_label("", 15, color_key="GREY",
+                                            halign="left")
+        body.add_widget(self.lbl_identifiant)
+
+        body.add_widget(section_title("Algorithme cryptographique"))
+        self.badge_row = BoxLayout(size_hint=(1, None), height=dp(30))
+        body.add_widget(self.badge_row)
+
+        body.add_widget(section_title("Paramètres publics"))
+        self.lbl_params = create_label("", 13, color_key="GREY",
+                                       halign="left")
+        body.add_widget(self.lbl_params)
+
+        self.lbl_warning = create_label("", 13, color_key="TEXT",
+                                        halign="left")
+        self.lbl_warning.height = 0
+        body.add_widget(self.lbl_warning)
+
+        root.add_widget(scroll)
+
+        self.status = create_status()
+        root.add_widget(self.status)
+
+        btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(52))
+        self.btn_cancel = create_button("Annuler", icon="close")
+        self.btn_cancel.bind(on_release=self.on_cancel)
+        btns.add_widget(self.btn_cancel)
+        self.btn_import = create_button("Importer le compte", accent=True,
+                                        icon="check")
+        self.btn_import.bind(on_release=self.on_import)
+        btns.add_widget(self.btn_import)
+        root.add_widget(btns)
+
+        self.add_widget(root)
+
+    def open_payload(self, payload):
+        self.pending = payload
+        self.status.text = ""
+        self.lbl_service.text = payload.get("service", "")
+        self.lbl_identifiant.text = payload.get("identifiant", "")
+        algo = payload.get("algo", "RSA")
+        self.badge_row.clear_widgets()
+        self.badge_row.add_widget(create_badge(algo))
+        _set_wrapped(self.lbl_params,
+                     _public_params_text(algo, payload.get("keys", {})), 13)
+
+        duplicate = _find_duplicate_account(payload.get("service", ""),
+                                            payload.get("identifiant", ""))
+        if duplicate is not None:
+            self.lbl_warning.text = (
+                "Un compte identique existe déjà dans ce coffre "
+                f"({duplicate['service']} · {duplicate['identifiant']} · "
+                f"{ALGO_LABELS[duplicate['algo']]}). "
+                "Supprimez-le d'abord ou choisissez un autre identifiant.")
+            self.lbl_warning.color = STATUS_ERROR
+            self.lbl_warning.height = dp(int(13 * 1.35) * 4 + 12)
+            self.btn_import.disabled = True
+        else:
+            self.lbl_warning.text = ""
+            self.lbl_warning.height = 0
+            self.btn_import.disabled = False
+
+    def on_cancel(self, *_args):
+        self.pending = None
+        self.manager.current = "vault"
+
+    def on_import(self, *_args):
+        if self.pending is None:
+            return
+        payload = self.pending
         account_id, message = App.get_running_app().db.add_account(
-            payload["service"], payload.get("identifiant", ""),
-            payload["algo"], payload["keys"])
+            payload.get("service", ""), payload.get("identifiant", ""),
+            payload.get("algo", "RSA"), payload.get("keys", {}))
         if account_id is None:
             self.status.text = message
             self.status.color = STATUS_ERROR
             return
-
-        self.status.text = f"Compte « {payload['service']} » ajouté."
+        self.pending = None
+        self.status.text = (
+            f"Compte « {payload.get('service', '')} » importé.")
         self.status.color = STATUS_OK
-        Clock.schedule_once(lambda *_: setattr(self.manager, "current", "vault"), 0.4)
+        Clock.schedule_once(
+            lambda *_: setattr(self.manager, "current", "vault"), 0.6)
 
 
 # ----------------------------------------------------------------------
@@ -2489,6 +2721,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(EditAccountScreen(name="account_edit"))
         self.sm.add_widget(ShareQRScreen(name="account_share"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
+        self.sm.add_widget(ImportPreviewScreen(name="account_import"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
         self.sm.current = "welcome"
@@ -2545,6 +2778,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(EditAccountScreen(name="account_edit"))
         self.sm.add_widget(ShareQRScreen(name="account_share"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
+        self.sm.add_widget(ImportPreviewScreen(name="account_import"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
         self.sm.current = current if self.sm.has_screen(current) else "welcome"
