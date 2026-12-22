@@ -57,6 +57,82 @@ def build_enrollment_payload(service: str, identifiant: str, algo: str,
     }
 
 
+def build_share_payload(account: dict) -> dict:
+    """Payload de partage : configuration complete d'un compte."""
+    return {
+        "v": PAYLOAD_VERSION,
+        "type": "share",
+        "id": account["id"],
+        "service": account["service"],
+        "identifiant": account["identifiant"],
+        "algo": account["algo"],
+        "keys": account["keys"],
+    }
+
+
+KDF_ITERATIONS = 200_000
+
+
+def encrypt_payload(payload: dict, password: str) -> dict:
+    """Chiffre un payload avec un mot de passe (Fernet + PBKDF2).
+
+    Chiffrement authentifie : toute modification du QR code sera
+    detectee au dechiffrement.
+    """
+    import base64
+    from hashlib import pbkdf2_hmac
+
+    from cryptography.fernet import Fernet
+
+    if not password:
+        raise ValueError("Le mot de passe de partage est requis.")
+    salt = os.urandom(16)
+    key = pbkdf2_hmac("sha256", password.encode("utf-8"), salt,
+                      KDF_ITERATIONS)
+    data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    token = Fernet(base64.urlsafe_b64encode(key)).encrypt(data)
+    return {
+        "v": PAYLOAD_VERSION,
+        "type": "share-enc",
+        "kdf": "PBKDF2-HMAC-SHA256",
+        "iterations": KDF_ITERATIONS,
+        "salt": salt.hex(),
+        "token": token.decode("ascii"),
+    }
+
+
+def decrypt_payload(blob: dict, password: str) -> dict:
+    """Dechiffre un partage. Leve ValueError avec un message clair."""
+    import base64
+    from hashlib import pbkdf2_hmac
+
+    from cryptography.fernet import Fernet, InvalidToken
+
+    if not isinstance(blob, dict) or blob.get("type") != "share-enc":
+        raise ValueError("Ce QR code n'est pas un partage LARACRYPT chiffre.")
+    try:
+        salt = bytes.fromhex(blob["salt"])
+        iterations = int(blob.get("iterations", KDF_ITERATIONS))
+        token = blob["token"].encode("ascii")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("QR code de partage invalide.") from error
+    key = pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    fernet = Fernet(base64.urlsafe_b64encode(key))
+    try:
+        data = fernet.decrypt(token)
+    except InvalidToken as error:
+        raise ValueError("Mot de passe de partage incorrect.") from error
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except Exception as error:
+        raise ValueError("Contenu du partage illisible.") from error
+    if not isinstance(payload, dict):
+        raise ValueError("Contenu du partage illisible.")
+    if payload.get("algo") not in ("RSA", "ELGAMAL", "KNAPSACK"):
+        raise ValueError("Algorithme inconnu dans le partage.")
+    return payload
+
+
 # ----------------------------------------------------------------------
 # Lecture
 # ----------------------------------------------------------------------

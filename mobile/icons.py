@@ -44,7 +44,7 @@ GLYPHS = {
     "magnify": "F0349",
     "numeric": "F03A0",
     "pencil": "F03EB",
-    "pencil": "F03EB",
+    "content-save": "F0193",
     "plus": "F0415",
     "power": "F0425",
     "qrcode": "F0432",

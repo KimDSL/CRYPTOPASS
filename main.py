@@ -1397,6 +1397,10 @@ class AccountDetailsScreen(Screen):
         self.btn_copy.bind(on_release=self._copy_code)
         root.add_widget(self.btn_copy)
 
+        self.btn_share = create_button("Partager (QR)", icon="qrcode")
+        self.btn_share.bind(on_release=self._go_share)
+        root.add_widget(self.btn_share)
+
         self.btn_delete = create_button("Supprimer ce compte", icon="delete")
         self.btn_delete.bind(on_release=self._confirm_delete)
         root.add_widget(self.btn_delete)
@@ -1474,6 +1478,11 @@ class AccountDetailsScreen(Screen):
         self.manager.get_screen("account_edit").open_account(
             self.account["id"])
         self.manager.current = "account_edit"
+
+    def _go_share(self, *_args):
+        self.manager.get_screen("account_share").open_account(
+            self.account["id"])
+        self.manager.current = "account_share"
 
     def _confirm_delete(self, *_args):
         vault = self.manager.get_screen("vault")
@@ -1553,6 +1562,168 @@ class EditAccountScreen(Screen):
             self.manager.get_screen("account_details").open_account(
                 self.account["id"])
             self.manager.current = "account_details"
+
+    def _back(self, *_args):
+        if self.account is not None:
+            self.manager.get_screen("account_details").open_account(
+                self.account["id"])
+        self.manager.current = "account_details"
+
+
+
+class ShareQRScreen(Screen):
+    """Page 13 : QR code chiffre pour partager la configuration d'un compte."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.account = None
+        self.qr_path = None
+        root = BoxLayout(orientation="vertical", padding=dp(24), spacing=dp(10))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14, icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=self._back)
+        header.add_widget(back)
+        label = create_label("Partager la configuration", 18, bold=True,
+                             halign="left")
+        label.size_hint_x = 1
+        header.add_widget(label)
+        root.add_widget(header)
+
+        self.lbl_recap = create_label("", 14, color_key="GREY", halign="left")
+        root.add_widget(self.lbl_recap)
+
+        scroll = ScrollView()
+        body = BoxLayout(orientation="vertical", spacing=dp(10),
+                         size_hint_y=None)
+        body.bind(minimum_height=body.setter("height"))
+        scroll.add_widget(body)
+
+        body.add_widget(section_title("Mot de passe de partage"))
+        self.pwd_field = self._password_field("Mot de passe temporaire")
+        body.add_widget(self.pwd_field["row"])
+        self.pwd_field2 = self._password_field("Confirmer le mot de passe")
+        body.add_widget(self.pwd_field2["row"])
+        body.add_widget(create_label(
+            "Le QR code est chiffré avec ce mot de passe : les clés du "
+            "compte ne circulent jamais en clair.", 12, color_key="GREY",
+            halign="left"))
+
+        self.btn_generate = create_button("Générer le QR code", accent=True,
+                                          icon="qrcode")
+        self.btn_generate.bind(on_release=self.on_generate)
+        body.add_widget(self.btn_generate)
+
+        self.qr_image = Image(size_hint=(None, None), size=(dp(230), dp(230)),
+                              pos_hint={"center_x": 0.5}, allow_stretch=True)
+        body.add_widget(self.qr_image)
+
+        self.status = create_status()
+        body.add_widget(self.status)
+
+        actions = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(52))
+        self.btn_save = create_button("Enregistrer l'image",
+                                      icon="content-save")
+        self.btn_save.bind(on_release=self.on_save)
+        actions.add_widget(self.btn_save)
+        self.btn_full = create_button("Plein écran", icon="eye")
+        self.btn_full.bind(on_release=self.on_fullscreen)
+        actions.add_widget(self.btn_full)
+        body.add_widget(actions)
+
+        root.add_widget(scroll)
+        self.add_widget(root)
+
+    def _password_field(self, hint):
+        """Champ mot de passe avec bascule afficher / masquer (icône œil)."""
+        row = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        input_field = create_input(hint, password=True)
+        row.add_widget(input_field)
+        eye = create_glyph_button("eye", height=46, font_size=18)
+        eye.size_hint_x = None
+        eye.width = dp(48)
+        row.add_widget(eye)
+
+        def toggle(instance):
+            input_field.password = not input_field.password
+            eye.glyph_label.text = icons.glyph(
+                "eye-off" if input_field.password else "eye")
+
+        eye.bind(on_release=toggle)
+        return {"row": row, "input": input_field}
+
+    def open_account(self, account_id):
+        self.account = App.get_running_app().db.get_account(account_id)
+        if self.account is not None:
+            self.lbl_recap.text = (f"{self.account['service']} · "
+                                   f"{self.account['identifiant']} · "
+                                   f"{ALGO_LABELS[self.account['algo']]}")
+        self.qr_path = None
+        self.qr_image.source = ""
+        self.status.text = ""
+        self.pwd_field["input"].text = ""
+        self.pwd_field2["input"].text = ""
+
+    def on_leave(self, *args):
+        self.pwd_field["input"].text = ""
+        self.pwd_field2["input"].text = ""
+
+    def on_generate(self, *_args):
+        if self.account is None:
+            return
+        password = self.pwd_field["input"].text
+        confirm = self.pwd_field2["input"].text
+        if not password:
+            self.status.text = "Le mot de passe de partage est requis."
+            self.status.color = STATUS_ERROR
+            return
+        if password != confirm:
+            self.status.text = "Les deux mots de passe ne correspondent pas."
+            self.status.color = STATUS_ERROR
+            return
+        try:
+            payload = qr_bridge.build_share_payload(self.account)
+            blob = qr_bridge.encrypt_payload(payload, password)
+            share_dir = os.path.join(App.get_running_app().user_data_dir,
+                                     "qr_partages")
+            os.makedirs(share_dir, exist_ok=True)
+            filename = ("partage_"
+                        f"{qr_bridge.safe_filename(self.account['service'])}"
+                        f"_{int(time.time())}.png")
+            self.qr_path = os.path.join(share_dir, filename)
+            qr_bridge.encode_payload_png(blob, self.qr_path)
+        except Exception:
+            self.qr_path = None
+            self.status.text = "Échec de génération du QR code."
+            self.status.color = STATUS_ERROR
+            return
+        self.qr_image.source = self.qr_path
+        self.qr_image.reload()
+        self.status.text = "QR code généré et chiffré."
+        self.status.color = STATUS_OK
+        self.pwd_field["input"].text = ""
+        self.pwd_field2["input"].text = ""
+
+    def on_save(self, *_args):
+        if not self.qr_path or not os.path.exists(self.qr_path):
+            self.status.text = "Générez d'abord le QR code."
+            self.status.color = STATUS_ERROR
+            return
+        self.status.text = "Image enregistrée dans : " + self.qr_path
+        self.status.color = STATUS_OK
+
+    def on_fullscreen(self, *_args):
+        if not self.qr_path or not os.path.exists(self.qr_path):
+            self.status.text = "Générez d'abord le QR code."
+            self.status.color = STATUS_ERROR
+            return
+        content = BoxLayout()
+        content.add_widget(Image(source=self.qr_path, allow_stretch=True))
+        popup = Popup(title="Partager la configuration", content=content,
+                      size_hint=(0.9, 0.9))
+        popup.open()
 
     def _back(self, *_args):
         if self.account is not None:
@@ -2229,6 +2400,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(AddAccountScreen(name="add_account"))
         self.sm.add_widget(AccountDetailsScreen(name="account_details"))
         self.sm.add_widget(EditAccountScreen(name="account_edit"))
+        self.sm.add_widget(ShareQRScreen(name="account_share"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
@@ -2283,6 +2455,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(AddAccountScreen(name="add_account"))
         self.sm.add_widget(AccountDetailsScreen(name="account_details"))
         self.sm.add_widget(EditAccountScreen(name="account_edit"))
+        self.sm.add_widget(ShareQRScreen(name="account_share"))
         self.sm.add_widget(ScannerScreen(name="scanner"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
