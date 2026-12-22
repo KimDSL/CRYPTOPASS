@@ -2914,10 +2914,17 @@ class VerifierScreen(Screen):
         back.width = dp(110)
         back.bind(on_release=lambda *_: setattr(self.manager, "current", "vault"))
         header.add_widget(back)
-        label = create_label("Simulateur serveur", 18, bold=True, halign="left")
+        label = create_label("Vérificateur cryptographique", 18,
+                             bold=True, halign="left")
         label.size_hint_x = 1
         header.add_widget(label)
         root.add_widget(header)
+
+        root.add_widget(create_label(
+            "Testez la validation des codes générés par les moteurs "
+            "cryptographiques de LARACRYPT. Simulation locale : "
+            "aucun serveur distant.", 13, color_key="GREY",
+            halign="left"))
 
         root.add_widget(section_title("Enrôlement d'un service simulé"))
         self.field_service = create_input("Nom du service (ex : ENSPM)", height=46)
@@ -2952,6 +2959,10 @@ class VerifierScreen(Screen):
                                        font_size=sp(14))
         root.add_widget(self.spinner_account)
 
+        self.lbl_current = create_label("", 13, color_key="GREY",
+                                        halign="left")
+        root.add_widget(self.lbl_current)
+
         self.field_code = create_input("Code à 6 chiffres", height=46)
         root.add_widget(self.field_code)
 
@@ -2971,9 +2982,15 @@ class VerifierScreen(Screen):
         btns.add_widget(self.btn_scenarios)
         root.add_widget(btns)
 
-        self.lbl_result = create_label("", 17, bold=True)
-        self.lbl_result.height = dp(48)
-        root.add_widget(self.lbl_result)
+        result_row = BoxLayout(size_hint=(1, None), height=dp(48),
+                               spacing=dp(8))
+        self.glyph_result = Label(text="", font_name=icons.FONT_NAME,
+                                  font_size=sp(26), size_hint=(None, 1))
+        self.glyph_result.width = dp(36)
+        result_row.add_widget(self.glyph_result)
+        self.lbl_result = create_label("", 17, bold=True, halign="left")
+        result_row.add_widget(self.lbl_result)
+        root.add_widget(result_row)
         self.lbl_detail = create_label("", 13, color_key="GREY")
         root.add_widget(self.lbl_detail)
 
@@ -2988,6 +3005,21 @@ class VerifierScreen(Screen):
         labels = [self._account_label(a) for a in accounts]
         self.spinner_account.values = labels
         self.spinner_account.text = labels[0] if labels else "Aucun compte enrôlé"
+        self.lbl_current.text = self._current_code_text()
+
+    def _current_code_text(self):
+        """Code affiché actuellement pour le compte sélectionné."""
+        account = self._selected_account()
+        if account is None:
+            return ""
+        try:
+            submission = otp_engine.generate_otp(
+                account["algo"], account["keys"],
+                t=otp_engine.time_counter())
+        except (ValueError, KeyError):
+            return "Paramètres du compte invalides."
+        code = submission["otp"]
+        return f"Code actuel : {code[:3]} {code[3:]}"
 
     @staticmethod
     def _account_label(account):
@@ -3204,6 +3236,9 @@ class VerifierScreen(Screen):
             "REPLAYED": "Code déjà utilisé",
         }
         valid = verdict["valid"]
+        self.glyph_result.text = icons.glyph(
+            "check-circle" if valid else "close")
+        self.glyph_result.color = STATUS_OK if valid else STATUS_ERROR
         self.lbl_result.text = ("Authentification réussie" if valid
                                 else reason_texts.get(verdict["reason"],
                                                       "Vérification échouée"))
@@ -3211,13 +3246,18 @@ class VerifierScreen(Screen):
         drift = verdict["counter"] - otp_engine.time_counter()
         drift_text = {0: "t", -1: "t-1", 1: "t+1"}.get(drift, f"{drift:+d}")
         algo = ALGO_LABELS.get(verdict["algo"], verdict["algo"])
+        code_submitted = self.field_code.text.strip() or "-"
         self.lbl_detail.text = (
-            f"{algo} · fenêtre {drift_text} (t={verdict['counter']}) · "
+            f"Code soumis : {code_submitted} · {algo} · "
+            f"fenêtre {drift_text} (t={verdict['counter']}) · "
             f"{verdict['remaining_sec']} s restantes · "
             f"vérification en {verdict['elapsed_ms']:.2f} ms\n"
             f"{verdict['detail']}")
 
     def _show_result(self, valid, detail, elapsed_ms):
+        self.glyph_result.text = icons.glyph(
+            "check-circle" if valid else "close")
+        self.glyph_result.color = STATUS_OK if valid else STATUS_ERROR
         self.lbl_result.text = ("Authentification réussie" if valid
                                 else "Authentification échouée")
         self.lbl_result.color = STATUS_OK if valid else STATUS_ERROR
