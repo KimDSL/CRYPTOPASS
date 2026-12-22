@@ -384,6 +384,11 @@ class WelcomeScreen(Screen):
         self.btn_start.bind(on_release=self.on_start)
         root.add_widget(self.btn_start)
 
+        self.btn_add = create_button("Ajouter un compte", height=44,
+                                     font_size=14, icon="account-plus")
+        self.btn_add.bind(on_release=self.on_add_account)
+        root.add_widget(self.btn_add)
+
         self.btn_guest = create_button("Utiliser sans compte", height=44,
                                        font_size=14, icon="account")
         self.btn_guest.bind(on_release=self.on_guest)
@@ -405,6 +410,18 @@ class WelcomeScreen(Screen):
 
     def on_guest(self, instance):
         App.get_running_app().enter_vault()
+
+    def on_add_account(self, instance):
+        register = self.manager.get_screen("register")
+        register._came_from = "welcome"
+        if App.get_running_app().db.has_users():
+            register.status.text = (
+                "Un coffre existe déjà sur ce téléphone. "
+                "Utilisez « Se connecter ».")
+            register.status.color = STATUS_ERROR
+        else:
+            register.status.text = ""
+        self.manager.current = "register"
 
 
 class FeaturesScreen(Screen):
@@ -488,6 +505,8 @@ class FeaturesScreen(Screen):
         return holder
 
     def on_continue(self, instance):
+        register = self.manager.get_screen("register")
+        register._came_from = "features"
         self.manager.current = "register"
 
 
@@ -498,6 +517,7 @@ class RegisterScreen(Screen):
         super().__init__(**kwargs)
         root = BoxLayout(orientation="vertical", padding=dp(28), spacing=dp(12))
 
+        self._came_from = None
         header = self._header("Sécurisez votre coffre")
         root.add_widget(header)
 
@@ -585,7 +605,7 @@ class RegisterScreen(Screen):
         self.lbl_strength.color = colors_[score]
 
     def go_back(self, *_):
-        self.manager.current = "features"
+        self.manager.current = self._came_from or "features"
 
     def on_submit(self, instance):
         password = self.field_password["input"].text
