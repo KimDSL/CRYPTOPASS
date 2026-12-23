@@ -25,6 +25,7 @@ Scénarios couverts (codes de motif traduisibles par l'interface) :
 
 import time
 
+from mobile import i18n
 from shared.crypto import rsa as rsa_crypto
 from shared.crypto import elgamal as elgamal_crypto
 from shared.crypto import knapsack as knapsack_crypto
@@ -112,7 +113,7 @@ def verify_proof(algo: str, keys: dict, proof, submitted: str, t_claimed: int,
     # 1. Algorithme et paramètres
     if algo not in ALGORITHMS:
         return _fail("INVALID_PARAMS", algo, t_claimed, start,
-                     f"Algorithme inconnu : {algo}")
+                     i18n.tr("Algorithme inconnu : ") + str(algo))
     try:
         validate_keys(algo, keys)
     except ValueError as exc:
@@ -122,7 +123,7 @@ def verify_proof(algo: str, keys: dict, proof, submitted: str, t_claimed: int,
     if not (isinstance(submitted, str) and submitted.strip().isdigit()
             and len(submitted.strip()) == DIGITS):
         return _fail("CODE_MISMATCH", algo, t_claimed, start,
-                     "Le code soumis doit être une chaîne de 6 chiffres.")
+                     i18n.tr("Le code soumis doit être une chaîne de 6 chiffres."))
     submitted = submitted.strip()
 
     # 3. Forme de la preuve
@@ -136,7 +137,7 @@ def verify_proof(algo: str, keys: dict, proof, submitted: str, t_claimed: int,
         proof_ok = isinstance(proof, int) and not isinstance(proof, bool)
     if not proof_ok:
         return _fail("INVALID_PROOF", algo, t_claimed, start,
-                     "Preuve absente ou de format invalide.")
+                     i18n.tr("Preuve absente ou de format invalide."))
 
     # 4. Contrôle cryptographique par la voie publique
     try:
@@ -145,24 +146,25 @@ def verify_proof(algo: str, keys: dict, proof, submitted: str, t_claimed: int,
         return _fail("INVALID_PROOF", algo, t_claimed, start, str(exc))
     if not ok:
         return _fail("INVALID_PROOF", algo, t_claimed, start,
-                     "La preuve ne passe pas la vérification "
-                     "cryptographique pour ce compteur.")
+                     i18n.tr("La preuve ne passe pas la vérification "
+                     "cryptographique pour ce compteur."))
 
     # 5. Le code soumis doit être la réduction de la preuve
     if str(derived_code).zfill(DIGITS) != submitted:
         return _fail("CODE_MISMATCH", algo, t_claimed, start,
-                     "Le code soumis ne correspond pas à la preuve vérifiée.")
+                     i18n.tr("Le code soumis ne correspond pas à la preuve vérifiée."))
 
     # 6. Fraîcheur du compteur (t-1 / t / t+1)
     drift = t_claimed - t_server
     if abs(drift) > 1:
         return _fail("EXPIRED", algo, t_claimed, start,
-                     f"Compteur expiré : dérive de {drift} fenêtre(s).")
+                     i18n.tr("Compteur expiré : dérive de ") + str(drift)
+                     + i18n.tr(" fenêtre(s)."))
 
     # 7. Anti-rejeu (si le vérificateur tient un journal des compteurs)
     if used_counters is not None and t_claimed in used_counters:
         return _fail("REPLAYED", algo, t_claimed, start,
-                     "Ce compteur a déjà été consommé.")
+                     i18n.tr("Ce compteur a déjà été consommé."))
 
     return {
         "valid": True,

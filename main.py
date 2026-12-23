@@ -596,11 +596,11 @@ class RegisterScreen(Screen):
         password = self.field_password["input"].text
         confirm = self.field_confirm["input"].text
         if len(password) < 4:
-            self.status.text = "Le mot de passe doit contenir au moins 4 caractères."
+            self.status.text = i18n.tr("Le mot de passe doit contenir au moins 4 caractères.")
             self.status.color = STATUS_ERROR
             return
         if password != confirm:
-            self.status.text = "Les mots de passe ne correspondent pas."
+            self.status.text = i18n.tr("Les mots de passe ne correspondent pas.")
             self.status.color = STATUS_ERROR
             return
 
@@ -781,8 +781,8 @@ class BiometricScreen(Screen):
 
     def on_enable(self, instance):
         App.get_running_app().save_settings({"biometric": True})
-        self.status.text = ("Préférence enregistrée. La biométrie sera "
-                            "proposée sur un téléphone compatible.")
+        self.status.text = (i18n.tr("Préférence enregistrée. La biométrie sera "
+                            "proposée sur un téléphone compatible."))
         self.status.color = STATUS_OK
         self.btn_enable.disabled = True
         Clock.schedule_once(
@@ -967,9 +967,9 @@ class AccountCard(BoxLayout):
 
     def _copy_code(self):
         code = self.lbl_code.text.replace(" ", "")
-        if code and code not in ("• • •", "erreur"):
+        if code and code not in ("• • •", "erreur", i18n.tr("erreur")):
             copy_with_clear_guard(code)
-            self.lbl_meta.text = "Code copié dans le presse-papiers"
+            self.lbl_meta.text = i18n.tr("Code copié dans le presse-papiers")
 
     def match_filter(self, query):
         query = (query or "").lower()
@@ -984,7 +984,7 @@ class AccountCard(BoxLayout):
                 result = otp_engine.generate_otp(self.account["algo"],
                                                  self.account["keys"], t)
             except Exception:
-                self.lbl_code.text = "erreur"
+                self.lbl_code.text = i18n.tr("erreur")
                 return
 
             code = result["otp"]
@@ -1213,7 +1213,7 @@ class VaultScreen(Screen):
         btns.add_widget(btn_yes)
         content.add_widget(btns)
 
-        popup = Popup(title="Supprimer ce compte ?", content=content,
+        popup = Popup(title=i18n.tr("Supprimer ce compte ?"), content=content,
                       size_hint=(0.8, 0.45))
         btn_no.bind(on_release=popup.dismiss)
         btn_yes.bind(
@@ -1382,14 +1382,14 @@ class AddAccountScreen(Screen):
         service = self.field_service.text.strip()
         identifiant = self.field_identifiant.text.strip()
         if not service:
-            self.status.text = "Le nom du compte est requis."
+            self.status.text = i18n.tr("Le nom du compte est requis.")
             self.status.color = STATUS_ERROR
             return
 
         identifiant = self.field_identifiant.text.strip()
         if _find_duplicate_account(service, identifiant) is not None:
             self.status.text = (
-                "Un compte identique (service et identifiant) existe déjà.")
+                i18n.tr("Un compte identique (service et identifiant) existe déjà."))
             self.status.color = STATUS_ERROR
             return
 
@@ -1416,7 +1416,7 @@ class AddAccountScreen(Screen):
             self.status.color = STATUS_ERROR
             return
 
-        self.status.text = "Compte ajouté."
+        self.status.text = i18n.tr("Compte ajouté.")
         self.status.color = STATUS_OK
         self.field_service.text = ""
         self.field_identifiant.text = ""
@@ -1593,17 +1593,18 @@ class AccountDetailsScreen(Screen):
                                              otp_engine.time_counter())
             code = result["otp"]
         except Exception:
-            self.lbl_code.text = "erreur"
+            self.lbl_code.text = i18n.tr("erreur")
             return
         self.lbl_code.text = f"{code[:3]} {code[3:]}"
         remaining = (otp_engine.WINDOW_SECONDS
                      - (time.time() % otp_engine.WINDOW_SECONDS))
-        self.lbl_remaining.text = ("Code actuel · renouvellement dans "
-                                   f"{remaining:.0f} s")
+        self.lbl_remaining.text = (
+            i18n.tr("Code actuel · renouvellement dans ")
+            + f"{remaining:.0f} s")
 
     def _copy_code(self, *_args):
         code = self.lbl_code.text.replace(" ", "")
-        if code and code != "erreur":
+        if code and code != "erreur" and code != i18n.tr("erreur"):
             copy_with_clear_guard(code)
 
     def _go_edit(self, *_args):
@@ -1808,11 +1809,11 @@ class ShareQRScreen(Screen):
         password = self.pwd_field["input"].text
         confirm = self.pwd_field2["input"].text
         if not password:
-            self.status.text = "Le mot de passe de partage est requis."
+            self.status.text = i18n.tr("Le mot de passe de partage est requis.")
             self.status.color = STATUS_ERROR
             return
         if password != confirm:
-            self.status.text = "Les deux mots de passe ne correspondent pas."
+            self.status.text = i18n.tr("Les deux mots de passe ne correspondent pas.")
             self.status.color = STATUS_ERROR
             return
         try:
@@ -1828,32 +1829,32 @@ class ShareQRScreen(Screen):
             qr_bridge.encode_payload_png(blob, self.qr_path)
         except Exception:
             self.qr_path = None
-            self.status.text = "Échec de génération du QR code."
+            self.status.text = i18n.tr("Échec de génération du QR code.")
             self.status.color = STATUS_ERROR
             return
         self.qr_image.source = self.qr_path
         self.qr_image.reload()
-        self.status.text = "QR code généré et chiffré."
+        self.status.text = i18n.tr("QR code généré et chiffré.")
         self.status.color = STATUS_OK
         self.pwd_field["input"].text = ""
         self.pwd_field2["input"].text = ""
 
     def on_save(self, *_args):
         if not self.qr_path or not os.path.exists(self.qr_path):
-            self.status.text = "Générez d'abord le QR code."
+            self.status.text = i18n.tr("Générez d'abord le QR code.")
             self.status.color = STATUS_ERROR
             return
-        self.status.text = "Image enregistrée dans : " + self.qr_path
+        self.status.text = i18n.tr("Image enregistrée dans : ") + self.qr_path
         self.status.color = STATUS_OK
 
     def on_fullscreen(self, *_args):
         if not self.qr_path or not os.path.exists(self.qr_path):
-            self.status.text = "Générez d'abord le QR code."
+            self.status.text = i18n.tr("Générez d'abord le QR code.")
             self.status.color = STATUS_ERROR
             return
         content = BoxLayout()
         content.add_widget(Image(source=self.qr_path, allow_stretch=True))
-        popup = Popup(title="Partager la configuration", content=content,
+        popup = Popup(title=i18n.tr("Partager la configuration"), content=content,
                       size_hint=(0.9, 0.9))
         popup.open()
 
@@ -1945,8 +1946,8 @@ class ScannerScreen(Screen):
         else:
             self.camera_slot.clear_widgets()
             self.lbl_hint.text = (
-                "Décodeur QR indisponible sur cet appareil.\n"
-                "Importez une image QR ou saisissez la clé manuellement.")
+                i18n.tr("Décodeur QR indisponible sur cet appareil.\n"
+                "Importez une image QR ou saisissez la clé manuellement."))
 
     def on_leave(self, *args):
         self._stop_camera()
@@ -1962,8 +1963,8 @@ class ScannerScreen(Screen):
         except Exception:
             self.zbarcam = None
             self.lbl_hint.text = (
-                "Caméra indisponible sur cet appareil.\n"
-                "Importez une image QR depuis la galerie ci-dessous.")
+                i18n.tr("Caméra indisponible sur cet appareil.\n"
+                "Importez une image QR depuis la galerie ci-dessous."))
 
     def _stop_camera(self):
         if self.zbarcam is not None:
@@ -1981,7 +1982,7 @@ class ScannerScreen(Screen):
                 self._stop_camera()
                 self.handle_payload(payload)
                 return
-        self.status.text = "QR code non reconnu : ce n'est pas un format LARACRYPT."
+        self.status.text = i18n.tr("QR code non reconnu : ce n'est pas un format LARACRYPT.")
         self.status.color = STATUS_ERROR
 
     def open_filechooser(self, instance):
@@ -1997,7 +1998,7 @@ class ScannerScreen(Screen):
         btns.add_widget(btn_pick)
         layout.add_widget(btns)
 
-        popup = Popup(title="Choisir une image QR", content=layout,
+        popup = Popup(title=i18n.tr("Choisir une image QR"), content=layout,
                       size_hint=(0.9, 0.85))
         btn_cancel.bind(on_release=popup.dismiss)
         btn_pick.bind(on_release=lambda *_: self._pick_file(chooser, popup))
@@ -2010,14 +2011,14 @@ class ScannerScreen(Screen):
             return
 
         if not qr_bridge.has_decoder():
-            self.status.text = "Décodeur QR indisponible : utilisez la saisie manuelle."
+            self.status.text = i18n.tr("Décodeur QR indisponible : utilisez la saisie manuelle.")
             self.status.color = STATUS_ERROR
             return
 
         payload = qr_bridge.decode_image_file(selection[0])
         if payload is None:
             self.status.text = (
-                "Aucun code QR LARACRYPT détecté dans cette image.")
+                i18n.tr("Aucun code QR LARACRYPT détecté dans cette image."))
             self.status.color = STATUS_ERROR
             return
 
@@ -2032,8 +2033,8 @@ class ScannerScreen(Screen):
                 self.manager.current = "transfer_import"
             else:
                 self.status.text = (
-                    "QR code non reconnu : un transfert attend des QR "
-                    "codes de transfert LARACRYPT.")
+                    i18n.tr("QR code non reconnu : un transfert attend des QR "
+                    "codes de transfert LARACRYPT."))
                 self.status.color = STATUS_ERROR
             return
         if payload.get("type") == "share-enc":
@@ -2042,7 +2043,7 @@ class ScannerScreen(Screen):
         if not payload.get("service") or not isinstance(
                 payload.get("keys"), dict):
             self.status.text = (
-                "QR code non reconnu : paramètres LARACRYPT manquants.")
+                i18n.tr("QR code non reconnu : paramètres LARACRYPT manquants."))
             self.status.color = STATUS_ERROR
             return
         preview = self.manager.get_screen("account_import")
@@ -2068,17 +2069,17 @@ class ScannerScreen(Screen):
         btns.add_widget(btn_ok)
         content.add_widget(btns)
 
-        popup = Popup(title="Partage chiffré", content=content,
+        popup = Popup(title=i18n.tr("Partage chiffré"), content=content,
                       size_hint=(0.85, 0.5))
         btn_cancel.bind(on_release=popup.dismiss)
 
         def start_decrypt(_btn):
             password = input_field.text
             if not password:
-                lbl_status.text = "Le mot de passe est requis."
+                lbl_status.text = i18n.tr("Le mot de passe est requis.")
                 lbl_status.color = STATUS_ERROR
                 return
-            lbl_status.text = "Déchiffrement…"
+            lbl_status.text = i18n.tr("Déchiffrement…")
             lbl_status.color = theme_colors()["GREY"]
             btn_ok.disabled = True
             App.get_running_app().run_async(
@@ -2460,10 +2461,10 @@ class TransferExportScreen(Screen):
         total = len(self.rows)
         selected = len(self.selected_accounts())
         if not total:
-            self.lbl_count.text = "Aucun compte enregistré."
+            self.lbl_count.text = i18n.tr("Aucun compte enregistré.")
         else:
             self.lbl_count.text = (
-                "%d compte(s) sélectionné(s) sur %d"
+                i18n.tr("%d compte(s) sélectionné(s) sur %d")
                 % (selected, total))
 
     def _go_add_account(self, *_args):
@@ -2474,7 +2475,7 @@ class TransferExportScreen(Screen):
         selected = self.selected_accounts()
         if not selected:
             self.status.text = (
-                "Sélectionnez au moins un compte à exporter.")
+                i18n.tr("Sélectionnez au moins un compte à exporter."))
             self.status.color = STATUS_ERROR
             return
         self.status.text = ""
@@ -2535,16 +2536,16 @@ class TransferPasswordScreen(Screen):
         password = self.pwd_field["input"].text
         confirm = self.pwd_field2["input"].text
         if not password:
-            self.status.text = "Le mot de passe de transfert est requis."
+            self.status.text = i18n.tr("Le mot de passe de transfert est requis.")
             self.status.color = STATUS_ERROR
             return
         if password != confirm:
             self.status.text = (
-                "Les deux mots de passe ne correspondent pas.")
+                i18n.tr("Les deux mots de passe ne correspondent pas."))
             self.status.color = STATUS_ERROR
             return
         self.btn_encrypt.disabled = True
-        self.status.text = "Chiffrement et découpage en cours…"
+        self.status.text = i18n.tr("Chiffrement et découpage en cours…")
         self.status.color = theme_colors()["GREY"]
         App.get_running_app().run_async(
             qr_transfer.create_transfer, self._on_transfer_created,
@@ -2554,7 +2555,7 @@ class TransferPasswordScreen(Screen):
         self.btn_encrypt.disabled = False
         if task.error is not None:
             self.status.text = (
-                "Échec du transfert : " + str(task.error))
+                i18n.tr("Échec du transfert : ") + str(task.error))
             self.status.color = STATUS_ERROR
             return
         tid, fragments = task.result
@@ -2630,7 +2631,7 @@ class TransferShowScreen(Screen):
                                        "transfert_%s_%d.png"
                                        % (tid, fragment["seq"] + 1)))
         self.status.text = (
-            "Images enregistrées dans : " + self.dir_path)
+            i18n.tr("Images enregistrées dans : ") + self.dir_path)
         self.status.color = STATUS_OK
         self._show()
 
@@ -2729,8 +2730,8 @@ class TransferImportScreen(Screen):
         self.btn_decrypt.disabled = True
         self.btn_decrypt.opacity = 0
         self.lbl_progress.text = (
-            "Scannez les QR codes de transfert présentés par l'ancien "
-            "téléphone.")
+            i18n.tr("Scannez les QR codes de transfert présentés par l'ancien "
+            "téléphone."))
         self.lbl_progress.color = theme_colors()["GREY"]
 
     def _go_scan(self, *_args):
@@ -2751,12 +2752,12 @@ class TransferImportScreen(Screen):
         seq = fragment.get("seq")
         if self.tid is not None and tid != self.tid:
             self.status.text = (
-                "Deux transferts différents ont été mélangés : "
-                "recommencez depuis le début.")
+                i18n.tr("Deux transferts différents ont été mélangés : "
+                "recommencez depuis le début."))
             self.status.color = STATUS_ERROR
             return
         if not isinstance(total, int) or not isinstance(seq, int):
-            self.status.text = "Fragment de transfert invalide."
+            self.status.text = i18n.tr("Fragment de transfert invalide.")
             self.status.color = STATUS_ERROR
             return
         if self.tid is None:
@@ -2785,11 +2786,11 @@ class TransferImportScreen(Screen):
     def on_decrypt(self, *_args):
         password = self.pwd_field["input"].text
         if not password:
-            self.status.text = "Le mot de passe de transfert est requis."
+            self.status.text = i18n.tr("Le mot de passe de transfert est requis.")
             self.status.color = STATUS_ERROR
             return
         self.btn_decrypt.disabled = True
-        self.status.text = "Déchiffrement du transfert…"
+        self.status.text = i18n.tr("Déchiffrement du transfert…")
         self.status.color = theme_colors()["GREY"]
 
         def worker(fragments, pwd):
@@ -2866,7 +2867,7 @@ class TransferConfirmScreen(Screen):
         self.btn_import.opacity = 1
         self.btn_import.disabled = False
         self.btn_import.height = dp(52)
-        self.btn_cancel.label_text.text = "Annuler"
+        self.btn_cancel.label_text.text = i18n.tr("Annuler")
         self.list_box.clear_widgets()
         for account in accounts:
             row = BoxLayout(size_hint=(1, None), height=dp(48),
@@ -2908,12 +2909,23 @@ class TransferConfirmScreen(Screen):
         self.status.color = STATUS_OK
         self.btn_import.opacity = 0
         self.btn_import.height = 0
-        self.btn_cancel.label_text.text = "Retour à l'accueil"
+        self.btn_cancel.label_text.text = i18n.tr("Retour à l'accueil")
 
 
 # ----------------------------------------------------------------------
 # Module 4 - ServerVerifier : simulateur de service distant
 # ----------------------------------------------------------------------
+
+REASON_LABELS = {
+    "OK": "OK",
+    "CODE_MISMATCH": "Code incorrect",
+    "EXPIRED": "Code expiré",
+    "INVALID_PROOF": "Preuve invalide",
+    "INVALID_PARAMS": "Paramètres incorrects",
+    "INVALID_KEYS": "Clé invalide",
+    "REPLAYED": "Code déjà utilisé",
+}
+
 
 class VerifierScreen(Screen):
     def __init__(self, **kwargs):
@@ -2971,7 +2983,7 @@ class VerifierScreen(Screen):
         root.add_widget(self.btn_push)
 
         root.add_widget(section_title("Vérification d'un code"))
-        self.spinner_account = Spinner(text="Aucun compte enrôlé", values=(),
+        self.spinner_account = Spinner(text=i18n.tr("Aucun compte enrôlé"), values=(),
                                        size_hint=(1, None), height=dp(46),
                                        font_size=sp(14))
         root.add_widget(self.spinner_account)
@@ -3021,7 +3033,7 @@ class VerifierScreen(Screen):
         accounts = App.get_running_app().db.list_accounts()
         labels = [self._account_label(a) for a in accounts]
         self.spinner_account.values = labels
-        self.spinner_account.text = labels[0] if labels else "Aucun compte enrôlé"
+        self.spinner_account.text = labels[0] if labels else i18n.tr("Aucun compte enrôlé")
         self.lbl_current.text = self._current_code_text()
 
     def _current_code_text(self):
@@ -3063,7 +3075,7 @@ class VerifierScreen(Screen):
     def on_enroll(self, instance):
         service = self.field_service.text.strip()
         if not service:
-            self.status_enroll.text = "Le nom du service est requis."
+            self.status_enroll.text = i18n.tr("Le nom du service est requis.")
             self.status_enroll.color = STATUS_ERROR
             return
 
@@ -3112,7 +3124,7 @@ class VerifierScreen(Screen):
 
     def on_push_to_vault(self, instance):
         if self.pending_payload is None:
-            self.status_enroll.text = "Générez d'abord un QR d'enrôlement."
+            self.status_enroll.text = i18n.tr("Générez d'abord un QR d'enrôlement.")
             self.status_enroll.color = STATUS_ERROR
             return
 
@@ -3139,7 +3151,7 @@ class VerifierScreen(Screen):
     def on_test_expired(self, instance):
         account = self._selected_account()
         if account is None:
-            self._show_result(False, "Aucun compte enrôlé.", 0.0)
+            self._show_result(False, i18n.tr("Aucun compte enrôlé."), 0.0)
             return
         t_old = otp_engine.time_counter() - 3
         submission = otp_engine.generate_otp(account["algo"],
@@ -3153,7 +3165,7 @@ class VerifierScreen(Screen):
     def _verify_current(self):
         account = self._selected_account()
         if account is None:
-            self._show_result(False, "Aucun compte enrôlé.", 0.0)
+            self._show_result(False, i18n.tr("Aucun compte enrôlé."), 0.0)
             return
         try:
             t_now = otp_engine.time_counter()
@@ -3167,7 +3179,8 @@ class VerifierScreen(Screen):
                 self.field_code.text.strip(), t_now,
                 t_server=otp_engine.time_counter())
         except ValueError as error:
-            self._show_result(False, f"Clés invalides : {error}", 0.0)
+            self._show_result(
+                False, i18n.tr("Clés invalides : ") + str(error), 0.0)
             return
         self._show_verdict(verdict)
 
@@ -3176,7 +3189,7 @@ class VerifierScreen(Screen):
         if account is None:
             self.lbl_result.text = i18n.tr("Scénarios indisponibles")
             self.lbl_result.color = STATUS_ERROR
-            self.lbl_detail.text = "Aucun compte enrôlé."
+            self.lbl_detail.text = i18n.tr("Aucun compte enrôlé.")
             return
 
         algo = account["algo"]
@@ -3185,23 +3198,26 @@ class VerifierScreen(Screen):
         lines = []
 
         def record(name, verdict):
-            issue = "valide" if verdict["valid"] else "refusé"
-            lines.append(f"{name} : {verdict['reason']} ({issue}, "
+            issue = (i18n.tr("valide") if verdict["valid"]
+                     else i18n.tr("refusé"))
+            reason = i18n.tr(REASON_LABELS.get(verdict["reason"],
+                                               verdict["reason"]))
+            lines.append(f"{name} : {reason} ({issue}, "
                          f"{verdict['elapsed_ms']:.2f} ms)")
 
         # 1. Code correct
         good = otp_engine.generate_otp(algo, keys, t=t_now)
-        record("Code correct",
+        record(i18n.tr("Code correct"),
                otp_verifier.verify_proof(algo, keys, good["proof"],
                                          good["otp"], t_now, t_server=t_now))
         # 2. Code incorrect
         wrong = "000000" if good["otp"] != "000000" else "000001"
-        record("Code incorrect",
+        record(i18n.tr("Code incorrect"),
                otp_verifier.verify_proof(algo, keys, good["proof"], wrong,
                                          t_now, t_server=t_now))
         # 3. Code expiré (t-3)
         old = otp_engine.generate_otp(algo, keys, t=t_now - 3)
-        record("Code expiré",
+        record(i18n.tr("Code expiré"),
                otp_verifier.verify_proof(algo, keys, old["proof"],
                                          old["otp"], t_now - 3,
                                          t_server=t_now))
@@ -3211,7 +3227,7 @@ class VerifierScreen(Screen):
             bad_proof = (proof[0] + 1, proof[1])
         else:
             bad_proof = proof + 1
-        record("Preuve altérée",
+        record(i18n.tr("Preuve altérée"),
                otp_verifier.verify_proof(algo, keys, bad_proof,
                                          good["otp"], t_now,
                                          t_server=t_now))
@@ -3223,17 +3239,17 @@ class VerifierScreen(Screen):
             broken["y"] = (broken["y"] + 1) % broken["p"]
         else:
             broken["q"] = 4
-        record("Clé invalide",
+        record(i18n.tr("Clé invalide"),
                otp_verifier.verify_proof(algo, broken, good["proof"],
                                          good["otp"], t_now,
                                          t_server=t_now))
         # 6. Compte inexistant (aucune clé disponible)
-        record("Compte inexistant",
+        record(i18n.tr("Compte inexistant"),
                otp_verifier.verify_proof(algo, {}, good["proof"],
                                          good["otp"], t_now,
                                          t_server=t_now))
         # 7. Code déjà utilisé (anti-rejeu)
-        record("Code déjà utilisé",
+        record(i18n.tr("Code déjà utilisé"),
                otp_verifier.verify_proof(algo, keys, good["proof"],
                                          good["otp"], t_now,
                                          t_server=t_now,
@@ -3244,31 +3260,23 @@ class VerifierScreen(Screen):
         self.lbl_detail.text = "\n".join(lines)
 
     def _show_verdict(self, verdict):
-        reason_texts = {
-            "CODE_MISMATCH": "Code incorrect",
-            "EXPIRED": "Code expiré",
-            "INVALID_PROOF": "Preuve invalide",
-            "INVALID_PARAMS": "Paramètres incorrects",
-            "INVALID_KEYS": "Clé invalide",
-            "REPLAYED": "Code déjà utilisé",
-        }
         valid = verdict["valid"]
         self.glyph_result.text = icons.glyph(
             "check-circle" if valid else "close")
         self.glyph_result.color = STATUS_OK if valid else STATUS_ERROR
         self.lbl_result.text = i18n.tr(
             "Authentification réussie" if valid
-            else reason_texts.get(verdict["reason"], "Vérification échouée"))
+            else REASON_LABELS.get(verdict["reason"], "Vérification échouée"))
         self.lbl_result.color = STATUS_OK if valid else STATUS_ERROR
         drift = verdict["counter"] - otp_engine.time_counter()
         drift_text = {0: "t", -1: "t-1", 1: "t+1"}.get(drift, f"{drift:+d}")
         algo = ALGO_LABELS.get(verdict["algo"], verdict["algo"])
         code_submitted = self.field_code.text.strip() or "-"
         self.lbl_detail.text = (
-            f"Code soumis : {code_submitted} · {algo} · "
-            f"fenêtre {drift_text} (t={verdict['counter']}) · "
-            f"{verdict['remaining_sec']} s restantes · "
-            f"vérification en {verdict['elapsed_ms']:.2f} ms\n"
+            f"{i18n.tr('Code soumis : ')}{code_submitted} · {algo} · "
+            f"{i18n.tr('fenêtre ')}{drift_text} (t={verdict['counter']}) · "
+            f"{verdict['remaining_sec']} {i18n.tr('s restantes')} · "
+            f"{i18n.tr('vérification en')} {verdict['elapsed_ms']:.2f} ms\n"
             f"{verdict['detail']}")
 
     def _show_result(self, valid, detail, elapsed_ms):
@@ -3408,8 +3416,8 @@ class AlgorithmsScreen(Screen):
 
     def on_run(self, instance):
         self.btn_run.disabled = True
-        self.status.text = ("Mesure en cours… (la génération des clés "
-                            "ElGamal peut prendre plusieurs secondes)")
+        self.status.text = (i18n.tr("Mesure en cours… (la génération des clés "
+                            "ElGamal peut prendre plusieurs secondes)"))
         self.status.color = theme_colors()["GREY"]
         self.results_box.clear_widgets()
         App.get_running_app().run_async(benchmark.run_all,
@@ -3854,7 +3862,7 @@ class SecurityPasswordScreen(Screen):
         confirm = self.field_confirm["input"].text
         if new != confirm:
             self.status.text = (
-                "Les nouveaux mots de passe ne correspondent pas.")
+                i18n.tr("Les nouveaux mots de passe ne correspondent pas."))
             self.status.color = STATUS_ERROR
             return
         ok, message = App.get_running_app().db.change_password(current, new)
@@ -3895,19 +3903,19 @@ class SecurityPinScreen(Screen):
         new = self.field_new["input"].text
         confirm = self.field_confirm["input"].text
         if db.has_security("pin") and not db.check_security("pin", current):
-            self.status.text = "PIN actuel incorrect."
+            self.status.text = i18n.tr("PIN actuel incorrect.")
             self.status.color = STATUS_ERROR
             return
         if len(new) not in (4, 6) or not new.isdigit():
-            self.status.text = "Le PIN doit contenir 4 ou 6 chiffres."
+            self.status.text = i18n.tr("Le PIN doit contenir 4 ou 6 chiffres.")
             self.status.color = STATUS_ERROR
             return
         if new != confirm:
-            self.status.text = "Les PIN ne correspondent pas."
+            self.status.text = i18n.tr("Les PIN ne correspondent pas.")
             self.status.color = STATUS_ERROR
             return
         db.set_security("pin", new)
-        self.status.text = "PIN modifié avec succès."
+        self.status.text = i18n.tr("PIN modifié avec succès.")
         self.status.color = STATUS_OK
         Clock.schedule_once(
             lambda *_: setattr(App.get_running_app().sm, "current",
@@ -3988,16 +3996,16 @@ class BackupCreateScreen(Screen):
         confirm = self.field_confirm["input"].text
         if len(password) < 4:
             self.status.text = (
-                "Le mot de passe doit contenir au moins 4 caractères.")
+                i18n.tr("Le mot de passe doit contenir au moins 4 caractères."))
             self.status.color = STATUS_ERROR
             return
         if password != confirm:
-            self.status.text = "Les mots de passe ne correspondent pas."
+            self.status.text = i18n.tr("Les mots de passe ne correspondent pas.")
             self.status.color = STATUS_ERROR
             return
         path = self.field_path.text.strip()
         if not path:
-            self.status.text = "Choisissez un emplacement pour le fichier."
+            self.status.text = i18n.tr("Choisissez un emplacement pour le fichier.")
             self.status.color = STATUS_ERROR
             return
         db = App.get_running_app().db
@@ -4018,7 +4026,7 @@ class BackupCreateScreen(Screen):
             self.status.text = str(error)
             self.status.color = STATUS_ERROR
             return
-        self.status.text = "Sauvegarde chiffrée enregistrée : " + path
+        self.status.text = i18n.tr("Sauvegarde chiffrée enregistrée : ") + path
         self.status.color = STATUS_OK
         self.field_password["input"].text = ""
         self.field_confirm["input"].text = ""
@@ -4081,7 +4089,7 @@ class BackupRestoreScreen(Screen):
         btns.add_widget(btn_cancel)
         btns.add_widget(btn_pick)
         layout.add_widget(btns)
-        popup = Popup(title="Choisir une sauvegarde", content=layout,
+        popup = Popup(title=i18n.tr("Choisir une sauvegarde"), content=layout,
                       size_hint=(0.9, 0.85))
         btn_cancel.bind(on_release=popup.dismiss)
         btn_pick.bind(on_release=lambda *_: self._pick_file(chooser, popup))
@@ -4121,7 +4129,7 @@ class BackupRestoreScreen(Screen):
                 f"({account.get('identifiant') or '-'}) · "
                 f"{ALGO_LABELS.get(account['algo'], account['algo'])}",
                 13, color_key="GREY", halign="left"))
-        self.status.text = "Sauvegarde vérifiée et authentique."
+        self.status.text = i18n.tr("Sauvegarde vérifiée et authentique.")
         self.status.color = STATUS_OK
         self.btn_import.disabled = False
 
