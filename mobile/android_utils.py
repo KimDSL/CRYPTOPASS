@@ -67,28 +67,37 @@ def read_image(uri):
 
 
 def open_gallery(callback):
-    """Demande la permission puis callback(images, error)."""
+    """Demande la permission puis appelle callback(images, error) sur l'UI."""
     if not is_android():
         callback([], None)
         return
+
+    from kivy.clock import mainthread
+
+    @mainthread
+    def dispatch(images, error):
+        callback(images, error)
+
     try:
         from android.permissions import check_permission, request_permissions
         permission = gallery_permission()
         if check_permission(permission):
-            callback(list_images(), None)
+            dispatch(list_images(), None)
             return
 
         def on_result(permissions, grants):
             if grants and all(grants):
                 try:
-                    callback(list_images(), None)
+                    images = list_images()
                 except Exception as error:
                     Logger.exception("Liste galerie: %s", error)
-                    callback([], error)
+                    dispatch([], error)
+                else:
+                    dispatch(images, None)
             else:
-                callback([], PermissionError("Permission galerie refusée"))
+                dispatch([], PermissionError("Permission galerie refusée"))
 
         request_permissions([permission], on_result)
     except Exception as error:
         Logger.exception("Ouverture galerie: %s", error)
-        callback([], error)
+        dispatch([], error)

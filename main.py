@@ -2067,8 +2067,13 @@ class ScannerScreen(Screen):
         self.zbarcam = None
         self.auto_import = False
         self.scan_mode = "enroll"
-        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(10))
+        root = FloatLayout()
 
+        self.camera_slot = FloatLayout(size_hint=(1, 1))
+        root.add_widget(self.camera_slot)
+
+        controls = BoxLayout(orientation="vertical", padding=dp(16),
+                             spacing=dp(10), size_hint=(1, 1))
         header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
         back = create_button("Retour", height=48, font_size=14, icon="arrow-left")
         back.size_hint_x = None
@@ -2079,28 +2084,22 @@ class ScannerScreen(Screen):
         label = create_label("Scanner un code QR", 18, bold=True, halign="left")
         label.size_hint_x = 1
         header.add_widget(label)
-        root.add_widget(header)
-
-        self.camera_slot = FloatLayout(size_hint=(1, 1))
-        root.add_widget(self.camera_slot)
-
-        self.lbl_hint = create_label(
-            "Placez le code QR (RSA, Merkle-Hellman ou ElGamal)\n"
-            "dans le cadre pour le scanner.", 14, color_key="GREY")
-        root.add_widget(self.lbl_hint)
+        controls.add_widget(header)
+        controls.add_widget(Widget(size_hint=(1, 1)))
 
         self.btn_camera = create_button("Scanner avec la caméra",
                                         icon="camera")
         self.btn_camera.bind(on_release=self._start_camera_clicked)
-        root.add_widget(self.btn_camera)
+        controls.add_widget(self.btn_camera)
 
         self.btn_import = create_button("Importer une image du code QR", accent=True,
                                         icon="image-multiple")
         self.btn_import.bind(on_release=self.open_filechooser)
-        root.add_widget(self.btn_import)
+        controls.add_widget(self.btn_import)
 
         self.status = create_status()
-        root.add_widget(self.status)
+        controls.add_widget(self.status)
+        root.add_widget(controls)
         self.add_widget(root)
 
     def on_pre_enter(self, *args):
@@ -2111,10 +2110,10 @@ class ScannerScreen(Screen):
         if qr_bridge.has_decoder():
             self._try_start_camera()
         else:
-            self.camera_slot.clear_widgets()
-            self.lbl_hint.text = (
-                i18n.tr("Décodeur QR indisponible sur cet appareil.\n"
-                "Importez une image QR ou saisissez la clé manuellement."))
+            self._stop_camera()
+            self.status.text = i18n.tr(
+                "Décodeur QR indisponible sur cet appareil.")
+            self.status.color = STATUS_ERROR
 
     def on_leave(self, *args):
         self._stop_camera()
@@ -2130,9 +2129,9 @@ class ScannerScreen(Screen):
             self.camera_slot.add_widget(ScanFrame())
         except Exception:
             self._stop_camera()
-            self.lbl_hint.text = (
-                i18n.tr("Caméra indisponible sur cet appareil.\n"
-                "Importez une image QR depuis la galerie ci-dessous."))
+            self.status.text = i18n.tr(
+                "Caméra indisponible sur cet appareil.")
+            self.status.color = STATUS_ERROR
 
     def _stop_camera(self):
         camera = self.zbarcam
