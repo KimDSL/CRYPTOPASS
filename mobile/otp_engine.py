@@ -28,6 +28,7 @@ import time
 from shared.crypto import rsa as rsa_crypto
 from shared.crypto import elgamal as elgamal_crypto
 from shared.crypto import knapsack as knapsack_crypto
+from shared.crypto import derive as derive_crypto
 
 WINDOW_SECONDS = 30
 DIGITS = 6
@@ -135,6 +136,15 @@ def validate_keys(algo: str, keys: dict) -> None:
         raise ValueError("Merkle-Hellman invalide : r doit être premier avec q.")
     if any(b[i] != (r * w[i]) % q for i in range(len(w))):
         raise ValueError("Merkle-Hellman invalide : b ≠ r·w mod q.")
+
+
+def keys_from_secret(algo: str, secret: str) -> dict:
+    """Dérive les paramètres de l algorithme depuis la clé secrète
+    saisie par l utilisateur, puis les valide.
+    """
+    keys = derive_crypto.derive_keys(algo, secret)
+    validate_keys(algo, keys)
+    return keys
 
 
 def generate_keys(algo: str) -> dict:
