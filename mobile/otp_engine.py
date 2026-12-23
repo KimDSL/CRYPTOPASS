@@ -142,7 +142,7 @@ def generate_keys(algo: str) -> dict:
     if algo == "RSA":
         keys = rsa_crypto.generate_keypair(bits=512)
     elif algo == "ELGAMAL":
-        keys = elgamal_crypto.generate_keypair(bits=384)
+        keys = elgamal_crypto.generate_keypair_shared()
     elif algo == "KNAPSACK":
         keys = knapsack_crypto.generate_keypair(length=32, growth_bits=16)
     else:

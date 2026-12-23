@@ -25,6 +25,31 @@ import random
 from shared.crypto.rsa import is_probable_prime, generate_prime
 
 
+# Paramètres de démonstration partagés : premier sûr p = 2q + 1 (512 bits),
+# précalculé une seule fois. Le partager évite la recherche coûteuse d'un
+# premier sûr à chaque génération de clés. Pour un usage réel, préférer un
+# groupe standard RFC 3526 ; ces paramètres restent pédagogiques.
+SHARED_P = int(
+    "fdf2cd91311ca3d58119328fb8df1f9a8e510c416a70c53b185ba5d03041be8d"
+    "da348e235400877abf97cf51303b82dd766cde7be214cdab31d3624bcda02abb", 16)
+SHARED_Q = (SHARED_P - 1) // 2
+
+
+def generate_keypair_shared() -> dict:
+    """Paire de clés ElGamal sur le premier sûr partagé (512 bits).
+
+    Seul x est aléatoire ; p, q et g sont publics et fixes. La génération
+    est quasi instantanée, adaptée au téléphone.
+    """
+    p, q = SHARED_P, SHARED_Q
+    g = pow(2, 2, p)  # 4 : élément du sous-groupe d'ordre q (g != 1)
+    if g == 1:
+        raise ValueError("Générateur invalide.")
+    x = random.randrange(2, q)
+    y = pow(g, x, p)
+    return {"p": p, "q": q, "g": g, "x": x, "y": y}
+
+
 def generate_keypair(bits: int = 2048) -> dict:
     """Génère les paramètres et la paire de clés ElGamal.
 

@@ -342,6 +342,19 @@ def section_title(text):
     return create_label(text, 14, bold=True, color_key="GREY", halign="left")
 
 
+def scroll_form(root):
+    """Enveloppe un formulaire dans une ScrollView (responsive mobile).
+
+    Sur petit écran ou avec le clavier virtuel, le contenu défile
+    verticalement au lieu de masquer les champs et les boutons.
+    """
+    scroll = ScrollView(do_scroll_x=False)
+    root.size_hint_y = None
+    root.bind(minimum_height=root.setter("height"))
+    scroll.add_widget(root)
+    return scroll
+
+
 def logo_image(size_dp):
     return Image(
         source=os.path.join(ASSETS_DIR, "logo_laracrypt.jpg"),
@@ -534,7 +547,7 @@ class RegisterScreen(Screen):
                             icon="shield-lock-outline")
         btn.bind(on_release=self.on_submit)
         root.add_widget(btn)
-        self.add_widget(root)
+        self.add_widget(scroll_form(root))
 
     def _header(self, title):
         header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
@@ -660,7 +673,7 @@ class AddUserScreen(Screen):
                             icon="account-group")
         btn.bind(on_release=self.on_submit)
         root.add_widget(btn)
-        self.add_widget(root)
+        self.add_widget(scroll_form(root))
 
     def on_submit(self, instance):
         app = App.get_running_app()
@@ -942,7 +955,7 @@ class LoginScreen(Screen):
                                       font_size=14, icon="swap-horizontal")
         self.btn_mode.bind(on_release=self.on_toggle_mode)
         root.add_widget(self.btn_mode)
-        self.add_widget(root)
+        self.add_widget(scroll_form(root))
 
         self._pin_mode = False
         self._failures = 0
@@ -1620,7 +1633,7 @@ class AddAccountScreen(Screen):
                                      icon="plus")
         self.btn_add.bind(on_release=self.on_add)
         root.add_widget(self.btn_add)
-        self.add_widget(root)
+        self.add_widget(scroll_form(root))
 
     def _algo_from_spinner(self):
         text = self.spinner_algo.text
@@ -2780,7 +2793,7 @@ class TransferPasswordScreen(Screen):
         self.status = create_status()
         root.add_widget(self.status)
         root.add_widget(Label(size_hint=(1, 1)))
-        self.add_widget(root)
+        self.add_widget(scroll_form(root))
 
     def prepare(self, accounts):
         self._accounts = accounts
@@ -3885,9 +3898,6 @@ class ThemeScreen(Screen):
         root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(12))
 
         root.add_widget(settings_header(self, "Apparence", "settings"))
-        root.add_widget(create_label(
-            "Choisissez le thème de LARACRYPT. Le changement est "
-            "immédiat et conservé.", 13, color_key="GREY", halign="left"))
 
         self.card_clair = self._make_card("clair", "Clair")
         self.card_sombre = self._make_card("sombre", "Sombre")
@@ -3982,9 +3992,6 @@ class AboutScreen(Screen):
             "locale de codes d'authentification dans une architecture "
             "fonctionnant hors connexion.", 14, color_key="GREY",
             halign="left"))
-        root.add_widget(create_label(
-            "Projet d'ingénierie à but expérimental et pédagogique.",
-            12, color_key="GREY", halign="left"))
         self.row_algorithms = settings_row(
             "speedometer", "Informations sur les algorithmes",
             "RSA, ElGamal et Merkle-Hellman",
@@ -4133,7 +4140,7 @@ class SecurityPasswordScreen(Screen):
         btn.bind(on_release=self.on_submit)
         root.add_widget(btn)
         root.add_widget(Label(size_hint=(1, 1)))
-        self.add_widget(root)
+        self.add_widget(scroll_form(root))
 
     def on_submit(self, instance):
         current = self.field_current["input"].text
@@ -4174,7 +4181,7 @@ class SecurityPinScreen(Screen):
         btn.bind(on_release=self.on_submit)
         root.add_widget(btn)
         root.add_widget(Label(size_hint=(1, 1)))
-        self.add_widget(root)
+        self.add_widget(scroll_form(root))
 
     def on_submit(self, instance):
         db = App.get_running_app().db
