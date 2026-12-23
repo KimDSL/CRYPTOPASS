@@ -344,6 +344,19 @@ EN = {
     "La preuve ne passe pas la vérification cryptographique pour ce compteur.": "The proof does not pass cryptographic verification for this counter.",
     "Le code soumis ne correspond pas à la preuve vérifiée.": "The submitted code does not match the verified proof.",
     "Ce compteur a déjà été consommé.": "This counter has already been consumed.",
+    # Complement 3 : verrouillage (page 30) et erreurs (page 31).
+    "Coffre verrouillé": "Vault locked",
+    "Utiliser mon mot de passe": "Use my password",
+    "Utiliser mon code PIN": "Use my PIN code",
+    "Coffre déverrouillé.": "Vault unlocked.",
+    "Code PIN incorrect.": "Incorrect PIN code.",
+    "Trop de tentatives incorrectes. Réessaie dans 30 s.": "Too many incorrect attempts. Try again in 30 s.",
+    "La génération des clés a échoué. Réessaie.": "Key generation failed. Try again.",
+    "Impossible de lire cette image. Vérifie le fichier.": "Cannot read this image. Check the file.",
+    "Le chiffrement du transfert a échoué. Réessaie.": "Transfer encryption failed. Try again.",
+    "Déchiffrement impossible : mot de passe incorrect ou données corrompues.": "Decryption failed: incorrect password or corrupted data.",
+    "L'enrôlement a échoué. Réessaie.": "Enrollment failed. Try again.",
+    "La comparaison a échoué. Réessaie.": "Comparison failed. Try again.",
 }
 
 

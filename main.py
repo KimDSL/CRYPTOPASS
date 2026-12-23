@@ -823,45 +823,137 @@ class DoneScreen(Screen):
 
 
 class LoginScreen(Screen):
+    """Page 30 : coffre verrouillé.
+
+    Déverrouillage par code PIN (si un PIN est défini) ou par identifiant
+    et mot de passe. Cinq échecs déclenchent une pause de 30 secondes.
+    Aucun code OTP n'est affiché avant le déverrouillage.
+    """
+
+    MAX_FAILURES = 5
+    THROTTLE_SECONDS = 30
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         root = BoxLayout(orientation="vertical", padding=dp(28), spacing=dp(12))
 
         header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
-        back = create_button("Retour", height=48, font_size=14, icon="arrow-left")
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
         back.size_hint_x = None
         back.width = dp(110)
-        back.bind(on_release=lambda *_: setattr(self.manager, "current", "welcome"))
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "welcome"))
         header.add_widget(back)
-        label = create_label("Verrou local", 19, bold=True, halign="left")
+        label = create_label("Coffre verrouillé", 19, bold=True,
+                             halign="left")
         label.size_hint_x = 1
         header.add_widget(label)
         root.add_widget(header)
 
         root.add_widget(logo_image(90))
         self.field_identifier = create_input("E-mail ou nom d'utilisateur")
+        self.field_pin = create_input("Code PIN", password=True)
+        self.field_pin.input_filter = "int"
         self.field_password = create_input("Mot de passe", password=True)
         self.status = create_status()
 
         root.add_widget(self.field_identifier)
+        root.add_widget(self.field_pin)
         root.add_widget(self.field_password)
         root.add_widget(self.status)
         root.add_widget(Label(size_hint=(1, 1)))
 
-        btn = create_button("Déverrouiller", accent=True,
-                            icon="lock-open-variant")
-        btn.bind(on_release=self.on_login)
-        root.add_widget(btn)
+        btn_unlock = create_button("Déverrouiller", accent=True,
+                                   icon="lock-open-variant")
+        btn_unlock.bind(on_release=self.on_login)
+        root.add_widget(btn_unlock)
+
+        self.btn_mode = create_button("Utiliser mon mot de passe", height=44,
+                                      font_size=14, icon="swap-horizontal")
+        self.btn_mode.bind(on_release=self.on_toggle_mode)
+        root.add_widget(self.btn_mode)
         self.add_widget(root)
 
+        self._pin_mode = False
+        self._failures = 0
+        self._locked_until = 0.0
+
+    def on_pre_enter(self, *args):
+        app = App.get_running_app()
+        self._pin_mode = app.db.has_security("pin")
+        self.field_identifier.text = ""
+        self.field_pin.text = ""
+        self.field_password.text = ""
+        self.status.text = ""
+        self._apply_mode()
+
+    def _apply_mode(self):
+        app = App.get_running_app()
+        has_pin = app.db.has_security("pin")
+        if self._pin_mode and not has_pin:
+            self._pin_mode = False
+        pin_visible = self._pin_mode
+        for field, visible in ((self.field_identifier, not pin_visible),
+                               (self.field_pin, pin_visible),
+                               (self.field_password, not pin_visible)):
+            field.opacity = 1 if visible else 0
+            field.height = dp(52) if visible else 0
+            field.disabled = not visible
+        if has_pin:
+            self.btn_mode.opacity = 1
+            self.btn_mode.height = dp(44)
+            self.btn_mode.label_text.text = i18n.tr(
+                "Utiliser mon mot de passe" if pin_visible
+                else "Utiliser mon code PIN")
+        else:
+            self.btn_mode.opacity = 0
+            self.btn_mode.height = 0
+
+    def on_toggle_mode(self, instance):
+        if not App.get_running_app().db.has_security("pin"):
+            return
+        self._pin_mode = not self._pin_mode
+        self.status.text = ""
+        self._apply_mode()
+
     def on_login(self, instance):
-        ok, user, message = App.get_running_app().db.verify_login(
-            self.field_identifier.text, self.field_password.text
-        )
-        self.status.text = i18n.tr(message)
-        self.status.color = STATUS_OK if ok else STATUS_ERROR
+        app = App.get_running_app()
+        if time.time() < self._locked_until:
+            self.status.text = i18n.tr(
+                "Trop de tentatives incorrectes. Réessaie dans 30 s.")
+            self.status.color = STATUS_ERROR
+            return
+        if self._pin_mode:
+            ok = app.db.check_security("pin", self.field_pin.text)
+            message = ("Coffre déverrouillé." if ok
+                       else "Code PIN incorrect.")
+        else:
+            ok, _user, message = app.db.verify_login(
+                self.field_identifier.text, self.field_password.text)
         if ok:
-            Clock.schedule_once(lambda *_: App.get_running_app().enter_vault(), 0.3)
+            self._failures = 0
+            self.status.text = i18n.tr(message)
+            self.status.color = STATUS_OK
+            Clock.schedule_once(lambda *_: app.enter_vault(), 0.3)
+            return
+        self._failures += 1
+        self.status.text = i18n.tr(message)
+        self.status.color = STATUS_ERROR
+        self.field_pin.text = ""
+        self.field_password.text = ""
+        if self._failures >= self.MAX_FAILURES:
+            self._failures = 0
+            self._locked_until = time.time() + self.THROTTLE_SECONDS
+            self.status.text = i18n.tr(
+                "Trop de tentatives incorrectes. Réessaie dans 30 s.")
+            Clock.schedule_once(self._end_throttle, self.THROTTLE_SECONDS)
+
+    def _end_throttle(self, *_args):
+        self._locked_until = 0.0
+        if self.status.text == i18n.tr(
+                "Trop de tentatives incorrectes. Réessaie dans 30 s."):
+            self.status.text = ""
 
 
 # ----------------------------------------------------------------------
@@ -1404,7 +1496,7 @@ class AddAccountScreen(Screen):
     def _on_keys_generated(self, task):
         self.btn_add.disabled = False
         if task.error is not None:
-            self.status.text = f"Échec de génération : {task.error}"
+            self.status.text = friendly_error("La génération des clés a échoué. Réessaie.", task.error, "generation_cles")
             self.status.color = STATUS_ERROR
             return
 
@@ -2092,7 +2184,7 @@ class ScannerScreen(Screen):
     def _on_share_decrypted(self, task, popup, btn_ok, lbl_status):
         btn_ok.disabled = False
         if task.error is not None:
-            lbl_status.text = str(task.error)
+            lbl_status.text = friendly_error("Impossible de lire cette image. Vérifie le fichier.", task.error, "lecture_image_qr")
             lbl_status.color = STATUS_ERROR
             return
         popup.dismiss()
@@ -2555,7 +2647,7 @@ class TransferPasswordScreen(Screen):
         self.btn_encrypt.disabled = False
         if task.error is not None:
             self.status.text = (
-                i18n.tr("Échec du transfert : ") + str(task.error))
+                friendly_error("Le chiffrement du transfert a échoué. Réessaie.", task.error, "chiffrement_transfert"))
             self.status.color = STATUS_ERROR
             return
         tid, fragments = task.result
@@ -2804,7 +2896,7 @@ class TransferImportScreen(Screen):
     def _on_decrypted(self, task):
         if task.error is not None:
             self.btn_decrypt.disabled = False
-            self.status.text = str(task.error)
+            self.status.text = friendly_error("Déchiffrement impossible : mot de passe incorrect ou données corrompues.", task.error, "dechiffrement_transfert")
             self.status.color = STATUS_ERROR
             return
         payload = task.result
@@ -3096,7 +3188,7 @@ class VerifierScreen(Screen):
     def _on_enroll_done(self, task):
         self.btn_enroll.disabled = False
         if task.error is not None:
-            self.status_enroll.text = f"Échec : {task.error}"
+            self.status_enroll.text = friendly_error("L'enrôlement a échoué. Réessaie.", task.error, "enrolement")
             self.status_enroll.color = STATUS_ERROR
             return
 
@@ -3426,7 +3518,7 @@ class AlgorithmsScreen(Screen):
     def _on_results(self, task):
         self.btn_run.disabled = False
         if task.error is not None:
-            self.status.text = f"Échec du benchmark : {task.error}"
+            self.status.text = friendly_error("La comparaison a échoué. Réessaie.", task.error, "benchmark")
             self.status.color = STATUS_ERROR
             return
 
@@ -3738,6 +3830,24 @@ def pref_flag(app, key):
     """Lit un booléen de préférence (accepte 1/0, true/false, oui/non...)."""
     value = app.db.get_pref(key, "0")
     return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def friendly_error(message_key, error, label):
+    """Message compréhensible pour l'utilisateur (page 31).
+
+    Seule la classe de l'exception est écrite dans le journal local :
+    aucune trace technique brute ni secret n'est affiché à l'écran.
+    """
+    try:
+        app = App.get_running_app()
+        os.makedirs(app.user_data_dir, exist_ok=True)
+        with open(os.path.join(app.user_data_dir, "laracrypt_errors.log"),
+                  "a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {label}: "
+                         f"{type(error).__name__}\n")
+    except Exception:
+        pass
+    return i18n.tr(message_key)
 
 
 def copy_with_clear_guard(code):
