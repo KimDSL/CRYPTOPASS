@@ -60,6 +60,7 @@ GLYPHS = {
     "swap-horizontal": "F04DB",
     "test-tube": "F0668",
     "theme-light-dark": "F050E",
+    "translate": "F0572",
     "timer": "F13AB",
     "upload": "F0552",
 }

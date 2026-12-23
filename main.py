@@ -52,6 +52,7 @@ from mobile.db import AppDatabase
 from mobile import otp_engine
 from mobile import verifier as otp_verifier
 from mobile import backup as backup_lib
+from mobile import i18n
 from mobile import qr_bridge
 from mobile import transfer as qr_transfer
 from mobile import benchmark
@@ -140,6 +141,7 @@ LabelBase.register(name=icons.FONT_NAME, fn_regular=icons.font_path())
 
 def create_button(text, height=52, font_size=16, accent=False, icon=None):
     """Bouton arrondi ; avec icon=<nom MDI>, icône + texte centrés."""
+    text = i18n.tr(text)
     colors = theme_colors()
     text_color = (ACCENT_TEXT[_current_theme["mode"]] if accent
                   else colors["TEXT"])
@@ -293,6 +295,7 @@ def create_badge(algo):
 
 def create_input(hint, password=False, height=52):
     colors = theme_colors()
+    hint = i18n.tr(hint)
     return TextInput(
         hint_text=hint,
         password=password,
@@ -312,6 +315,7 @@ def create_input(hint, password=False, height=52):
 
 
 def create_label(text, font_size=16, bold=False, color_key="TEXT", halign="center"):
+    text = i18n.tr(text)
     colors = theme_colors()
     lines = text.count("\n") + 1
     label = Label(
@@ -394,9 +398,9 @@ class WelcomeScreen(Screen):
         self.add_widget(root)
 
     def on_pre_enter(self, *args):
-        self.btn_start.label_text.text = (
-            "Se connecter" if App.get_running_app().db.has_users() else "Commencer"
-        )
+        self.btn_start.label_text.text = i18n.tr(
+            "Se connecter" if App.get_running_app().db.has_users()
+            else "Commencer")
 
     def on_start(self, instance):
         if App.get_running_app().db.has_users():
@@ -582,7 +586,7 @@ class RegisterScreen(Screen):
         if not value:
             self.lbl_strength.text = ""
             return
-        self.lbl_strength.text = texts[score]
+        self.lbl_strength.text = i18n.tr(texts[score])
         self.lbl_strength.color = colors_[score]
 
     def go_back(self, *_):
@@ -687,31 +691,33 @@ class PinScreen(Screen):
         self.first_pin = None
         self.lbl_pin.text = ""
         self.status.text = ""
-        self.lbl_hint.text = ("Votre code PIN permettra de déverrouiller "
-                              "rapidement LARACRYPT. Choisissez 4 ou 6 "
-                              "chiffres.")
+        self.lbl_hint.text = i18n.tr(
+            "Votre code PIN permettra de déverrouiller rapidement "
+            "LARACRYPT. Choisissez 4 ou 6 chiffres.")
 
     def on_continue(self, instance):
         if len(self.pin) not in (4, 6):
-            self.status.text = "Le code doit contenir 4 ou 6 chiffres."
+            self.status.text = i18n.tr(
+                "Le code doit contenir 4 ou 6 chiffres.")
             self.status.color = STATUS_ERROR
             return
         if self.first_pin is None:
             self.first_pin = self.pin
             self.pin = ""
             self.lbl_pin.text = ""
-            self.lbl_hint.text = "Confirmez votre code PIN."
+            self.lbl_hint.text = i18n.tr("Confirmez votre code PIN.")
             self.status.text = ""
             return
         if self.pin != self.first_pin:
             self.first_pin = None
             self.pin = ""
             self.lbl_pin.text = ""
-            self.lbl_hint.text = ("Les codes ne correspondaient pas. "
-                                  "Choisissez un nouveau code.")
+            self.lbl_hint.text = i18n.tr(
+                "Les codes ne correspondaient pas. "
+                "Choisissez un nouveau code.")
             return
         App.get_running_app().db.set_security("pin", self.first_pin)
-        self.status.text = "Code PIN enregistré."
+        self.status.text = i18n.tr("Code PIN enregistré.")
         self.status.color = STATUS_OK
         self.pin = ""
         self.first_pin = None
@@ -852,7 +858,7 @@ class LoginScreen(Screen):
         ok, user, message = App.get_running_app().db.verify_login(
             self.field_identifier.text, self.field_password.text
         )
-        self.status.text = message
+        self.status.text = i18n.tr(message)
         self.status.color = STATUS_OK if ok else STATUS_ERROR
         if ok:
             Clock.schedule_once(lambda *_: App.get_running_app().enter_vault(), 0.3)
@@ -1176,9 +1182,10 @@ class VaultScreen(Screen):
             self.cards.append(card)
             self.list_container.add_widget(card)
 
-        self.lbl_empty.text = ("Aucun compte pour l'instant.\nUtilisez "
-                               "« Ajouter un compte » ci-dessous."
-                               if not self.cards else "")
+        self.lbl_empty.text = i18n.tr(
+            "Aucun compte pour l'instant.\nUtilisez "
+            "« Ajouter un compte » ci-dessous."
+            if not self.cards else "")
         self.apply_filter(self.field_search.text)
 
     def apply_filter(self, query):
@@ -3167,7 +3174,7 @@ class VerifierScreen(Screen):
     def on_run_scenarios(self, instance):
         account = self._selected_account()
         if account is None:
-            self.lbl_result.text = "Scénarios indisponibles"
+            self.lbl_result.text = i18n.tr("Scénarios indisponibles")
             self.lbl_result.color = STATUS_ERROR
             self.lbl_detail.text = "Aucun compte enrôlé."
             return
@@ -3232,7 +3239,7 @@ class VerifierScreen(Screen):
                                          t_server=t_now,
                                          used_counters={t_now}))
 
-        self.lbl_result.text = "Scénarios exécutés"
+        self.lbl_result.text = i18n.tr("Scénarios exécutés")
         self.lbl_result.color = STATUS_OK
         self.lbl_detail.text = "\n".join(lines)
 
@@ -3249,9 +3256,9 @@ class VerifierScreen(Screen):
         self.glyph_result.text = icons.glyph(
             "check-circle" if valid else "close")
         self.glyph_result.color = STATUS_OK if valid else STATUS_ERROR
-        self.lbl_result.text = ("Authentification réussie" if valid
-                                else reason_texts.get(verdict["reason"],
-                                                      "Vérification échouée"))
+        self.lbl_result.text = i18n.tr(
+            "Authentification réussie" if valid
+            else reason_texts.get(verdict["reason"], "Vérification échouée"))
         self.lbl_result.color = STATUS_OK if valid else STATUS_ERROR
         drift = verdict["counter"] - otp_engine.time_counter()
         drift_text = {0: "t", -1: "t-1", 1: "t+1"}.get(drift, f"{drift:+d}")
@@ -3268,8 +3275,9 @@ class VerifierScreen(Screen):
         self.glyph_result.text = icons.glyph(
             "check-circle" if valid else "close")
         self.glyph_result.color = STATUS_OK if valid else STATUS_ERROR
-        self.lbl_result.text = ("Authentification réussie" if valid
-                                else "Authentification échouée")
+        self.lbl_result.text = i18n.tr(
+            "Authentification réussie" if valid
+            else "Authentification échouée")
         self.lbl_result.color = STATUS_OK if valid else STATUS_ERROR
         self.lbl_detail.text = detail
 
@@ -3533,6 +3541,10 @@ class SettingsScreen(Screen):
             "Choisissez le thème, changement immédiat",
             lambda *_: setattr(self.manager, "current", "theme"))
         root.add_widget(self.row_theme)
+        self.row_language = settings_row(
+            "translate", "Langue", "",
+            lambda *_: setattr(self.manager, "current", "language"))
+        root.add_widget(self.row_language)
 
         root.add_widget(section_title("Sécurité"))
         self.row_security = settings_row(
@@ -3564,6 +3576,10 @@ class SettingsScreen(Screen):
         root.add_widget(create_label("Version 1.0", 12, color_key="GREY"))
         scroll_root.add_widget(root)
         self.add_widget(scroll_root)
+
+    def on_pre_enter(self, *_):
+        self.row_language.subtitle_label.text = (
+            "Français" if i18n.get_language() == "fr" else "English")
 
 
 class ThemePreview(BoxLayout):
@@ -3775,15 +3791,15 @@ class SecurityScreen(Screen):
     def on_pre_enter(self, *_):
         app = App.get_running_app()
         bio = pref_flag(app, "biometric")
-        self.row_biometric.subtitle_label.text = (
+        self.row_biometric.subtitle_label.text = i18n.tr(
             "Activée" if bio else "Désactivée")
         minutes = app.db.get_pref("auto_lock_minutes", "0")
         labels = dict(self.AUTO_LOCK_OPTIONS)
         label = labels.get(minutes, "Jamais")
-        self.row_autolock.subtitle_label.text = (
+        self.row_autolock.subtitle_label.text = i18n.tr(
             f"{label} · touchez pour changer")
         clip = pref_flag(app, "clear_clipboard")
-        self.row_clipboard.subtitle_label.text = (
+        self.row_clipboard.subtitle_label.text = i18n.tr(
             "Activé · effacement après 30 s" if clip else "Désactivé")
 
     def toggle_biometric(self):
@@ -4136,6 +4152,49 @@ class BackupRestoreScreen(Screen):
         self.field_password["input"].text = ""
 
 
+class LanguageScreen(Screen):
+    """Page 26 : choix de la langue, changement immédiat."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(12))
+
+        root.add_widget(settings_header(self, "Langue", "settings"))
+        root.add_widget(create_label(
+            "Langue de l'application. Le changement est immédiat et "
+            "conservé.", 13, color_key="GREY", halign="left"))
+
+        self.card_fr = settings_row(
+            "check-circle", "Français", "",
+            lambda *_: self.select_language("fr"))
+        self.card_en = settings_row(
+            "check-circle", "English", "",
+            lambda *_: self.select_language("en"))
+        root.add_widget(self.card_fr)
+        root.add_widget(self.card_en)
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def select_language(self, code):
+        app = App.get_running_app()
+        if i18n.get_language() != code:
+            app.set_language(code)
+        # rebuild_interface a recrée les écrans : passer par app.sm.
+        screen = app.sm.get_screen("language")
+        screen.refresh_selection()
+        app.sm.current = "language"
+
+    def refresh_selection(self):
+        current = i18n.get_language()
+        for card, card_code in ((self.card_fr, "fr"), (self.card_en, "en")):
+            card.subtitle_label.text = i18n.tr(
+                "Sélectionnée" if card_code == current
+                else "Appuyer pour choisir")
+
+    def on_pre_enter(self, *_):
+        self.refresh_selection()
+
+
 # ----------------------------------------------------------------------
 # Application
 # ----------------------------------------------------------------------
@@ -4176,6 +4235,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
         self.sm.add_widget(SettingsScreen(name="settings"))
         self.sm.add_widget(ThemeScreen(name="theme"))
+        self.sm.add_widget(LanguageScreen(name="language"))
         self.sm.add_widget(AboutScreen(name="about"))
         self.sm.add_widget(SecurityScreen(name="security"))
         self.sm.add_widget(SecurityPasswordScreen(
@@ -4206,6 +4266,7 @@ class LARACRYPTApp(App):
             except Exception:
                 mode = "clair"
         _current_theme["mode"] = mode if mode in THEMES else "clair"
+        i18n.set_language(self.db.get_pref("lang", "fr"))
 
     def save_settings(self, patch):
         data = {"mode": _current_theme["mode"]}
@@ -4223,6 +4284,12 @@ class LARACRYPTApp(App):
                 json.dump(data, handle)
         except Exception:
             pass
+
+    def set_language(self, code):
+        """Change la langue, la conserve et rebuild l'interface."""
+        i18n.set_language(code)
+        self.save_settings({"lang": i18n.get_language()})
+        self.rebuild_interface()
 
     def _apply_window_theme(self):
         try:
@@ -4259,6 +4326,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
         self.sm.add_widget(SettingsScreen(name="settings"))
         self.sm.add_widget(ThemeScreen(name="theme"))
+        self.sm.add_widget(LanguageScreen(name="language"))
         self.sm.add_widget(AboutScreen(name="about"))
         self.sm.add_widget(SecurityScreen(name="security"))
         self.sm.add_widget(SecurityPasswordScreen(
