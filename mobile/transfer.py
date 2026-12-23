@@ -1,21 +1,12 @@
-"""Transfert hors ligne de comptes entre deux appareils, par QR codes.
+"""Transfert hors ligne de comptes entre deux appareils, par QR code.
 
 Le transfert est chiffre et authentifie (ChaCha20 + HMAC-SHA256 (PBKDF2)).
 La cle de chiffrement est derivee du mot de passe du coffre ou du code
-PIN de l'ancien telephone : il n'y a pas de mot de passe de transfert
-distinct, et aucun secret en clair dans les QR codes. Le nouveau
-telephone doit saisir ce meme secret pour dechiffrer.
+PIN de l'ancien telephone. Le nouveau telephone doit saisir ce meme secret.
 
-Les donnees sont decoupees en fragments JSON autonomses, chacun imprime
-dans un QR code :
-
-  {"v": 1, "type": "transfer-part", "tid": "A1B2C3D4",
-   "seq": 0, "total": 4, "data": "<base64>"}
-
-Le reassemblage verifie l'identifiant du transfert, le nombre total,
-detecte les fragments manquants, ignore les doublons et refuse les
-transferts de differents identifiants melanges. L'integrite et
-l'authenticite sont garanties par le chiffrement ChaCha20-HMAC-SHA256.
+Le nouvel export produit un QR code unique contenant le blob chiffre et
+compresse. Les anciens transferts decoupe en plusieurs fragments restent
+lisibles afin de ne pas rendre les exports precedents inutilisables.
 
 Le transfert contient les cles et parametres necessaires a la
 regeneration des futurs codes, pas seulement les codes affiches.
@@ -25,20 +16,20 @@ import base64
 import json
 import time
 import uuid
+import zlib
 
 from mobile import qr_bridge
 
 TRANSFER_VERSION = 1
-CHUNK_SIZE = 600
+TRANSFER_ENCODING = "zlib"
 MAX_AGE_SEC = 24 * 3600
 
 
 def create_transfer(accounts, password):
-    """Chiffre les comptes et decoupe le blob en fragments QR.
+    """Chiffre les comptes et renvoie (tid, [fragment QR unique]).
 
     password : mot de passe du coffre ou code PIN de l'ancien telephone,
     utilise pour deriver la cle de chiffrement.
-    Renvoie (tid, fragments) avec fragments = liste de dicts ordonnes.
     """
     if not accounts:
         raise ValueError("Aucun compte selectionne pour le transfert.")
@@ -51,25 +42,22 @@ def create_transfer(accounts, password):
         "created": time.time(),
         "accounts": accounts,
     }
-    blob = qr_bridge.encrypt_payload(payload, password, kind="transfer-enc")
-    raw = base64.b64encode(
-        json.dumps(blob, separators=(",", ":")).encode("utf-8")
-    ).decode("ascii")
+    blob = qr_bridge.encrypt_payload(
+        payload, password, kind="transfer-enc", compress=True)
+    raw = json.dumps(blob, separators=(",", ":")).encode("utf-8")
+    data = base64.b64encode(zlib.compress(raw, 9)).decode("ascii")
 
     tid = uuid.uuid4().hex[:8].upper()
-    chunks = [raw[i:i + CHUNK_SIZE] for i in range(0, len(raw), CHUNK_SIZE)]
-    if not chunks:
-        chunks = [""]
-    fragments = [
-        {"v": TRANSFER_VERSION, "type": "transfer-part", "tid": tid,
-         "seq": index, "total": len(chunks), "data": chunk}
-        for index, chunk in enumerate(chunks)
-    ]
-    return tid, fragments
+    fragment = {
+        "v": TRANSFER_VERSION, "type": "transfer-part", "tid": tid,
+        "seq": 0, "total": 1, "data": data,
+        "encoding": TRANSFER_ENCODING,
+    }
+    return tid, [fragment]
 
 
 def assemble_fragments(fragments):
-    """Reassemble les fragments en blob chiffre, avec verification."""
+    """Reassemble un transfert, y compris les anciens fragments."""
     if not fragments:
         raise ValueError("Aucun fragment de transfert recu.")
     for fragment in fragments:
@@ -88,13 +76,20 @@ def assemble_fragments(fragments):
     if len(totals) != 1 or None in totals:
         raise ValueError("Fragments de transfert incompatibles.")
     total = totals.pop()
-    if not isinstance(total, int) or total < 1:
+    if not isinstance(total, int) or isinstance(total, bool) or total < 1:
         raise ValueError("Nombre total de fragments invalide.")
+    encodings = {fragment.get("encoding", "base64") for fragment in fragments}
+    if len(encodings) != 1:
+        raise ValueError("Encodages de transfert incompatibles.")
+    encoding = encodings.pop()
+    if encoding not in ("base64", TRANSFER_ENCODING):
+        raise ValueError("Encodage de transfert inconnu.")
 
     seen = {}
     for fragment in fragments:
         seq = fragment.get("seq")
-        if not isinstance(seq, int) or seq < 0 or seq >= total:
+        if (not isinstance(seq, int) or isinstance(seq, bool)
+                or seq < 0 or seq >= total):
             raise ValueError("Numero de fragment invalide.")
         if not isinstance(fragment.get("data"), str):
             raise ValueError("Contenu d'un fragment invalide.")
@@ -108,8 +103,10 @@ def assemble_fragments(fragments):
 
     raw = "".join(seen[i]["data"] for i in range(total))
     try:
-        blob = json.loads(
-            base64.b64decode(raw.encode("ascii")).decode("utf-8"))
+        decoded = base64.b64decode(raw.encode("ascii"))
+        if encoding == TRANSFER_ENCODING:
+            decoded = zlib.decompress(decoded)
+        blob = json.loads(decoded.decode("utf-8"))
     except Exception as error:
         raise ValueError(
             "Transfert illisible : fragments corrompus ou incomplets."

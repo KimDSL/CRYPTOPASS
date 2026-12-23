@@ -6,6 +6,8 @@ les QR codes.
 """
 
 import base64
+import json
+import zlib
 import time
 
 import pytest
@@ -23,6 +25,26 @@ ACCOUNTS = [
 ]
 
 
+def legacy_fragments(accounts, password, chunk_size=120):
+    payload = {
+        "v": qr_transfer.TRANSFER_VERSION,
+        "type": "transfer",
+        "created": time.time(),
+        "accounts": accounts,
+    }
+    blob = qr_bridge.encrypt_payload(payload, password, kind="transfer-enc")
+    raw = base64.b64encode(
+        json.dumps(blob, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    chunks = [raw[i:i + chunk_size] for i in range(0, len(raw), chunk_size)]
+    return [
+        {"v": qr_transfer.TRANSFER_VERSION, "type": "transfer-part",
+         "tid": "LEGACY01", "seq": index, "total": len(chunks),
+         "data": chunk}
+        for index, chunk in enumerate(chunks)
+    ]
+
+
 def test_transfert_aller_retour():
     _tid, fragments = qr_transfer.create_transfer(ACCOUNTS, PASSWORD)
     blob = qr_transfer.assemble_fragments(fragments)
@@ -33,34 +55,34 @@ def test_transfert_aller_retour():
 
 def test_secrets_absents_des_qr():
     _tid, fragments = qr_transfer.create_transfer(ACCOUNTS, PASSWORD)
-    raw = base64.b64decode("".join(f["data"] for f in fragments))
+    raw = zlib.decompress(base64.b64decode(fragments[0]["data"]))
     for account in ACCOUNTS:
         assert account["identifiant"].encode() not in raw
         assert account["service"].encode() not in raw
 
 
-def test_transfert_plusieurs_fragments(monkeypatch):
-    monkeypatch.setattr(qr_transfer, "CHUNK_SIZE", 120)
+def test_transfert_un_qr_unique_pour_plusieurs_comptes():
     _tid, fragments = qr_transfer.create_transfer(ACCOUNTS, PASSWORD)
-    assert len(fragments) > 1
-    assert sorted(f["seq"] for f in fragments) == list(range(len(fragments)))
+
+    assert len(fragments) == 1
+    assert fragments[0]["total"] == 1
+    assert fragments[0]["seq"] == 0
+    assert fragments[0]["encoding"] == "zlib"
     payload = qr_transfer.decrypt_transfer(
         qr_transfer.assemble_fragments(fragments), PASSWORD)
     assert payload["accounts"] == ACCOUNTS
 
 
-def test_transfert_fragments_dupliques_ignores(monkeypatch):
-    monkeypatch.setattr(qr_transfer, "CHUNK_SIZE", 120)
-    _tid, fragments = qr_transfer.create_transfer(ACCOUNTS, PASSWORD)
+def test_transfert_fragments_dupliques_ignores():
+    fragments = legacy_fragments(ACCOUNTS, PASSWORD)
     doubled = fragments + [fragments[0]]
     payload = qr_transfer.decrypt_transfer(
         qr_transfer.assemble_fragments(doubled), PASSWORD)
     assert payload["accounts"] == ACCOUNTS
 
 
-def test_transfert_fragment_manquant_refuse(monkeypatch):
-    monkeypatch.setattr(qr_transfer, "CHUNK_SIZE", 120)
-    _tid, fragments = qr_transfer.create_transfer(ACCOUNTS, PASSWORD)
+def test_transfert_fragment_manquant_refuse():
+    fragments = legacy_fragments(ACCOUNTS, PASSWORD)
     assert len(fragments) > 1
     with pytest.raises(ValueError):
         qr_transfer.assemble_fragments(fragments[:-1])

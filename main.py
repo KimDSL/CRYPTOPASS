@@ -2106,7 +2106,9 @@ class ScannerScreen(Screen):
         self.status.text = ""
         if self.auto_import:
             self.auto_import = False
+            self._stop_camera()
             Clock.schedule_once(lambda *_: self.open_filechooser(None), 0.3)
+            return
         if qr_bridge.has_decoder():
             self._try_start_camera()
         else:
@@ -2530,16 +2532,16 @@ class TransferScreen(Screen):
 
         root.add_widget(create_option_card(
             "share-variant", "Exporter des comptes",
-            "Générer des QR codes chiffrés pour transférer vos comptes "
+            "Générer un QR code chiffré pour transférer vos comptes "
             "vers un autre appareil.", self._go_export))
         root.add_widget(create_option_card(
             "download", "Importer des comptes",
-            "Scanner les QR codes d'un ancien appareil pour récupérer "
+            "Scanner le QR code d'un ancien appareil pour récupérer "
             "vos comptes.", self._go_import))
 
         root.add_widget(create_label(
-            "Le transfert fonctionne sans Internet : les QR codes "
-            "chiffrés suffisent. Le mot de passe ou le code PIN de "
+            "Le transfert fonctionne sans Internet : le QR code "
+            "chiffré suffit. Le mot de passe ou le code PIN de "
             "l'ancien coffre déchiffre le transfert sur le nouveau "
             "téléphone.",
             13, color_key="GREY", halign="left"))
@@ -2802,7 +2804,7 @@ class TransferIdentityScreen(Screen):
             self.pwd_field["input"].text = ""
             return
         self.btn_confirm.disabled = True
-        self.status.text = i18n.tr("Génération des QR codes…")
+        self.status.text = i18n.tr("Génération du QR code…")
         self.status.color = theme_colors()["GREY"]
         App.get_running_app().run_async(
             qr_transfer.create_transfer, self._on_transfer_created,
@@ -2828,7 +2830,7 @@ class TransferIdentityScreen(Screen):
 
 
 class TransferShowScreen(Screen):
-    """Page 17 : affichage des QR codes de transfert, un par un."""
+    """Page 17 : affichage du QR code de transfert unique."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -2881,6 +2883,10 @@ class TransferShowScreen(Screen):
         self.tid = tid
         self.fragments = fragments
         self.index = 0
+        if not fragments:
+            self.status.text = i18n.tr("Aucun QR code à générer.")
+            self.status.color = STATUS_ERROR
+            return
         app = App.get_running_app()
         self.dir_path = os.path.join(app.user_data_dir, "qr_transferts",
                                      "transfert_" + tid)
@@ -2891,16 +2897,22 @@ class TransferShowScreen(Screen):
                     fragment, os.path.join(
                         self.dir_path,
                         "transfert_%s_%d.png"
-                        % (tid, fragment["seq"] + 1)))
+                        % (tid, fragment["seq"] + 1)),
+                    high_capacity=True)
         except Exception as error:
             try:
                 from kivy.logger import Logger
                 Logger.exception("Génération QR transfert: %s", error)
             except Exception:
                 pass
-            self.status.text = (
-                i18n.tr("Échec de génération du QR code.")
-                + f" ({type(error).__name__}: {error})")
+            if type(error).__name__ == "DataOverflowError":
+                self.status.text = i18n.tr(
+                    "Trop de comptes pour un QR unique. "
+                    "Sélectionnez moins de comptes.")
+            else:
+                self.status.text = (
+                    i18n.tr("Échec de génération du QR code.")
+                    + f" ({type(error).__name__}: {error})")
             self.status.color = STATUS_ERROR
             return
         self.status.text = (
@@ -2911,15 +2923,25 @@ class TransferShowScreen(Screen):
     def _show(self):
         total = len(self.fragments)
         fragment = self.fragments[self.index]
-        self.lbl_progress.text = (
-            f"Transfert {self.tid} : code {self.index + 1} sur {total}")
         self.qr_image.source = os.path.join(
             self.dir_path,
             "transfert_%s_%d.png" % (self.tid, fragment["seq"] + 1))
         self.qr_image.reload()
+        if total == 1:
+            self.lbl_progress.text = i18n.tr(
+                "Code QR unique pour ce transfert.")
+            self.btn_prev.disabled = True
+            self.btn_prev.opacity = 0
+            self.btn_next.disabled = True
+            self.btn_next.opacity = 0
+            return
+
+        self.lbl_progress.text = (
+            f"Transfert {self.tid} : code {self.index + 1} sur {total}")
         self.btn_prev.disabled = self.index == 0
         self.btn_prev.opacity = 0 if self.index == 0 else 1
         self.btn_next.disabled = self.index == total - 1
+        self.btn_next.opacity = 0 if self.index == total - 1 else 1
 
     def _move(self, delta):
         new_index = self.index + delta
@@ -2932,7 +2954,7 @@ class TransferShowScreen(Screen):
 
 
 class TransferImportScreen(Screen):
-    """Import d'un transfert : scan direct des QR puis dechiffrement."""
+    """Import d'un transfert : scan du QR puis dechiffrement."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -2940,6 +2962,7 @@ class TransferImportScreen(Screen):
         self.total = None
         self.collected = {}
         self._auto_scan = False
+        self._gallery_import = False
         root = BoxLayout(orientation="vertical", padding=dp(24),
                          spacing=dp(12))
 
@@ -2957,7 +2980,7 @@ class TransferImportScreen(Screen):
         root.add_widget(header)
 
         self.lbl_progress = create_label(
-            "Scannez les QR codes de transfert présentés par l'ancien "
+            "Scannez le QR code de transfert présenté par l'ancien "
             "téléphone.", 14, color_key="GREY", halign="left")
         root.add_widget(self.lbl_progress)
 
@@ -3004,6 +3027,7 @@ class TransferImportScreen(Screen):
         self.total = None
         self.collected = {}
         self._auto_scan = True
+        self._gallery_import = False
         self.status.text = ""
         self.pwd_field["input"].text = ""
         self.pwd_field["row"].height = 0
@@ -3011,17 +3035,19 @@ class TransferImportScreen(Screen):
         self.btn_decrypt.disabled = True
         self.btn_decrypt.opacity = 0
         self.lbl_progress.text = i18n.tr(
-            "Scannez les QR codes de transfert présentés par l'ancien "
+            "Scannez le QR code de transfert présenté par l'ancien "
             "téléphone.")
         self.lbl_progress.color = theme_colors()["GREY"]
 
     def _go_scan(self, *_args):
+        self._gallery_import = False
         scanner = self.manager.get_screen("scanner")
         scanner.auto_import = False
         scanner.scan_mode = "transfer"
         self.manager.current = "scanner"
 
     def _go_gallery(self, *_args):
+        self._gallery_import = True
         scanner = self.manager.get_screen("scanner")
         scanner.auto_import = True
         scanner.scan_mode = "transfer"
@@ -3031,20 +3057,26 @@ class TransferImportScreen(Screen):
         tid = fragment.get("tid")
         total = fragment.get("total")
         seq = fragment.get("seq")
-        if self.tid is not None and tid != self.tid:
+        if (not isinstance(tid, str) or not tid
+                or not isinstance(total, int) or isinstance(total, bool)
+                or total < 1
+                or not isinstance(seq, int) or isinstance(seq, bool)
+                or seq < 0 or seq >= total):
+            self.status.text = i18n.tr("Fragment de transfert invalide.")
+            self.status.color = STATUS_ERROR
+            return
+        if self.tid is not None and (tid != self.tid or total != self.total):
             self.status.text = (
                 i18n.tr("Deux transferts différents ont été mélangés : "
                 "recommencez depuis le début."))
-            self.status.color = STATUS_ERROR
-            return
-        if not isinstance(total, int) or not isinstance(seq, int):
-            self.status.text = i18n.tr("Fragment de transfert invalide.")
             self.status.color = STATUS_ERROR
             return
         if self.tid is None:
             self.tid = tid
             self.total = total
         self.collected[seq] = fragment
+        auto_next = not self._gallery_import
+        self._gallery_import = False
         self.status.text = ""
         received = len(self.collected)
         if received < self.total:
@@ -3053,11 +3085,11 @@ class TransferImportScreen(Screen):
             self.lbl_progress.text = (
                 f"Transfert {self.tid} : {received} / {self.total} "
                 f"fragments reçus. Manquants : {', '.join(missing)}.")
-            # Scan automatique du fragment suivant.
-            Clock.schedule_once(lambda *_: self._go_scan(), 0.6)
+            if auto_next:
+                Clock.schedule_once(lambda *_: self._go_scan(), 0.6)
         else:
             self.lbl_progress.text = i18n.tr(
-                "Tous les fragments sont reçus. Saisis le mot de passe ou "
+                "Transfert reçu. Saisis le mot de passe ou "
                 "le code PIN pour déchiffrer.")
             self.lbl_progress.color = STATUS_OK
             self.pwd_field["row"].height = dp(52)

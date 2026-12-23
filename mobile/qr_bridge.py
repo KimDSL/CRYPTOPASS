@@ -12,6 +12,7 @@ Charge utile (JSON) :
 
 import json
 import os
+import zlib
 
 PAYLOAD_VERSION = 1
 
@@ -29,11 +30,11 @@ def _log_exception(context, error):
         pass
 
 
-def encode_payload_png(payload: dict, out_path: str) -> str:
+def encode_payload_png(payload: dict, out_path: str, high_capacity=False) -> str:
     """Écrit le code QR du payload dans out_path (PNG). Renvoie le chemin."""
     try:
         from qrcode.main import QRCode
-        from qrcode.constants import ERROR_CORRECT_M
+        from qrcode.constants import ERROR_CORRECT_L, ERROR_CORRECT_M
 
         try:
             from qrcode.image.pypng import PymPNGImage
@@ -41,7 +42,8 @@ def encode_payload_png(payload: dict, out_path: str) -> str:
         except ImportError:
             image_factory = None
 
-        qr = QRCode(error_correction=ERROR_CORRECT_M, border=3, box_size=8)
+        correction = ERROR_CORRECT_L if high_capacity else ERROR_CORRECT_M
+        qr = QRCode(error_correction=correction, border=3, box_size=8)
         qr.add_data(json.dumps(payload, separators=(",", ":")))
         qr.make(fit=True)
 
@@ -87,17 +89,17 @@ KDF_ITERATIONS = 200_000
 
 
 def encrypt_payload(payload: dict, password: str,
-                    kind: str = "share-enc") -> dict:
-    """Chiffre et authentifie un payload (ChaCha20 + HMAC-SHA256).
-
-    Implémentation pure Python pour fonctionner aussi sur Android sans
-    bibliothèque native cryptography.
-    """
+                    kind: str = "share-enc", compress=False) -> dict:
+    """Chiffre et authentifie un payload, avec compression optionnelle."""
     from mobile import pure_crypto
     data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    if compress:
+        data = zlib.compress(data, 9)
     blob = pure_crypto.encrypt_message(data, password)
     blob["v"] = PAYLOAD_VERSION
     blob["type"] = kind
+    if compress:
+        blob["compression"] = "zlib"
     return blob
 
 
@@ -117,6 +119,8 @@ def decrypt_payload(blob: dict, password: str,
     from mobile import pure_crypto
     try:
         data = pure_crypto.decrypt_message(blob, password)
+        if blob.get("compression") == "zlib":
+            data = zlib.decompress(data)
         payload = json.loads(data.decode("utf-8"))
     except ValueError:
         raise
