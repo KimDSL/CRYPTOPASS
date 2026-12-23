@@ -22,7 +22,7 @@ def pick_image(callback):
     """Ouvre le sélecteur d'images ; callback(octets ou None)."""
     global _listener
     if not is_android():
-        callback(None)
+        callback(None, None)
         return
     try:
         from jnius import PythonJavaClass, autoclass, java_method
@@ -46,21 +46,21 @@ def pick_image(callback):
                     return
                 try:
                     if result_code != Activity.RESULT_OK or data is None:
-                        callback(None)
+                        callback(None, None)
                         return
                     uri = data.getData()
                     if uri is None:
-                        callback(None)
+                        callback(None, None)
                         return
                     resolver = activity.getContentResolver()
                     pfd = resolver.openFileDescriptor(uri, "r")
                     fd = os.dup(pfd.getFd())
                     pfd.close()
                     with os.fdopen(fd, "rb") as handle:
-                        callback(handle.read())
+                        callback(handle.read(), None)
                 except Exception as error:
                     Logger.exception("Lecture de l'URI: %s", error)
-                    callback(None)
+                    callback(None, error)
 
         _listener = ResultListener()
         activity.registerActivityResultListener(_listener)
@@ -69,4 +69,4 @@ def pick_image(callback):
         activity.startActivityForResult(intent, REQUEST_CODE)
     except Exception as error:
         Logger.exception("Ouverture de la galerie: %s", error)
-        callback(None)
+        callback(None, error)

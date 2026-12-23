@@ -1089,9 +1089,8 @@ class AccountCard(BoxLayout):
         self.orientation = "vertical"
         self.padding = dp(16)
         self.spacing = dp(8)
-        self.size_hint = (None, None)
-        self.width = dp(width_dp)
-        self.height = dp(224)
+        self.size_hint = (1, None)
+        self.height = dp(240)
         self.last_counter = None
 
         colors = theme_colors()
@@ -1445,14 +1444,12 @@ class VaultScreen(Screen):
     def rebuild(self):
         self.list_container.clear_widgets()
         self.cards = []
-        width_dp = (App.get_running_app().sm.width - dp(36)) / 1.0
         app = App.get_running_app()
         accounts = app.db.list_accounts_for_user(app.current_user_id)
 
         for account in accounts:
             card = AccountCard(account, self.confirm_delete,
-                               on_details=self.open_details,
-                               width_dp=width_dp)
+                               on_details=self.open_details)
             self.cards.append(card)
             self.list_container.add_widget(card)
 
@@ -1466,11 +1463,11 @@ class VaultScreen(Screen):
         visible = 0
         for card in self.cards:
             shown = card.match_filter(query)
-            card.height = dp(224) if shown else 0
+            card.height = dp(240) if shown else 0
             card.opacity = 1 if shown else 0
             if shown:
                 visible += 1
-        self.list_container.height = visible * dp(236)
+        self.list_container.height = visible * dp(252)
 
     def confirm_delete(self, account, on_done=None):
         content = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12))
@@ -2002,7 +1999,7 @@ class ShareQRScreen(Screen):
                 pass
             self.status.text = (
                 i18n.tr("Échec de génération du QR code.")
-                + f" ({type(error).__name__})")
+                + f" ({type(error).__name__}: {error})")
             self.status.color = STATUS_ERROR
             return
         self.qr_image.source = self.qr_path
@@ -2166,7 +2163,13 @@ class ScannerScreen(Screen):
         self.status.text = ""
         self._try_start_camera()
 
-    def _on_gallery_bytes(self, data):
+    def _on_gallery_bytes(self, data, error=None):
+        if error is not None:
+            self.status.text = (
+                i18n.tr("Échec de lecture de l'image.")
+                + f" ({type(error).__name__}: {error})")
+            self.status.color = STATUS_ERROR
+            return
         if data is None:
             self.status.text = i18n.tr("Aucune image sélectionnée.")
             self.status.color = STATUS_ERROR
@@ -2766,7 +2769,7 @@ class TransferIdentityScreen(Screen):
                 friendly_error(
                     "La génération du transfert a échoué. Réessaie.",
                     task.error, "generation_transfert")
-                + f" ({type(task.error).__name__})")
+                + f" ({type(task.error).__name__}: {task.error})")
             self.status.color = STATUS_ERROR
             return
         tid, fragments = task.result
@@ -2851,7 +2854,7 @@ class TransferShowScreen(Screen):
                 pass
             self.status.text = (
                 i18n.tr("Échec de génération du QR code.")
-                + f" ({type(error).__name__})")
+                + f" ({type(error).__name__}: {error})")
             self.status.color = STATUS_ERROR
             return
         self.status.text = (
