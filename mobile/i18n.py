@@ -364,6 +364,14 @@ EN = {
     "Créer le profil": "Create the profile",
     "Aucun profil sélectionné": "No profile selected",
     "Créez un profil local : e-mail, nom d'utilisateur et mot de passe.": "Create a local profile: email, username and password.",
+    # Complement 7 : partage simplifié et options d import.
+    "Le QR code est chiffré avec la clé secrète du compte. Sur l'autre téléphone, saisis cette clé pour importer la configuration.": "The QR code is encrypted with the account secret key. On the other phone, enter this key to import the configuration.",
+    "La clé secrète du compte est vide.": "The account secret key is empty.",
+    "Ce QR code est un partage chiffré.\nSaisis la clé secrète du compte.": "This QR code is an encrypted share.\nEnter the account secret key.",
+    "Clé secrète du compte": "Account secret key",
+    "Clé secrète incorrecte ou QR code corrompu.": "Wrong secret key or corrupted QR code.",
+    "Importer le code QR": "Import QR code",
+    "Importer une image du code QR": "Import a QR code image",
     # Complement 6 : transfert chiffre avec le secret du coffre.
     "Générer des QR codes chiffrés pour transférer vos comptes vers un autre appareil.": "Generate encrypted QR codes to transfer your accounts to another device.",
     "Le transfert fonctionne sans Internet : les QR codes chiffrés suffisent. Le mot de passe ou le code PIN de l'ancien coffre déchiffre le transfert sur le nouveau téléphone.": "Transfer works without Internet: the encrypted QR codes are enough. The source vault password or PIN code decrypts the transfer on the new phone.",

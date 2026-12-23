@@ -1901,7 +1901,11 @@ class AccountDetailsScreen(Screen):
 
 
 class ShareQRScreen(Screen):
-    """Page 13 : QR code chiffre pour partager la configuration d'un compte."""
+    """Page 13 : QR code pour partager la configuration d'un compte.
+
+    Le QR code est genere automatiquement et chiffre avec la cle secrete
+    du compte : aucun mot de passe supplementaire a saisir.
+    """
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -1930,20 +1934,10 @@ class ShareQRScreen(Screen):
         body.bind(minimum_height=body.setter("height"))
         scroll.add_widget(body)
 
-        body.add_widget(section_title("Mot de passe de partage"))
-        self.pwd_field = self._password_field("Mot de passe temporaire")
-        body.add_widget(self.pwd_field["row"])
-        self.pwd_field2 = self._password_field("Confirmer le mot de passe")
-        body.add_widget(self.pwd_field2["row"])
         body.add_widget(create_label(
-            "Le QR code est chiffré avec ce mot de passe : les clés du "
-            "compte ne circulent jamais en clair.", 12, color_key="GREY",
-            halign="left"))
-
-        self.btn_generate = create_button("Générer le QR code", accent=True,
-                                          icon="qrcode")
-        self.btn_generate.bind(on_release=self.on_generate)
-        body.add_widget(self.btn_generate)
+            "Le QR code est chiffré avec la clé secrète du compte. Sur "
+            "l'autre téléphone, saisis cette clé pour importer la "
+            "configuration.", 12, color_key="GREY", halign="left"))
 
         self.qr_image = Image(size_hint=(None, None), size=(dp(230), dp(230)),
                               pos_hint={"center_x": 0.5}, allow_stretch=True)
@@ -1965,24 +1959,6 @@ class ShareQRScreen(Screen):
         root.add_widget(scroll)
         self.add_widget(root)
 
-    def _password_field(self, hint):
-        """Champ mot de passe avec bascule afficher / masquer (icône œil)."""
-        row = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
-        input_field = create_input(hint, password=True)
-        row.add_widget(input_field)
-        eye = create_glyph_button("eye", height=46, font_size=18)
-        eye.size_hint_x = None
-        eye.width = dp(48)
-        row.add_widget(eye)
-
-        def toggle(instance):
-            input_field.password = not input_field.password
-            eye.glyph_label.text = icons.glyph(
-                "eye-off" if input_field.password else "eye")
-
-        eye.bind(on_release=toggle)
-        return {"row": row, "input": input_field}
-
     def open_account(self, account_id):
         self.account = App.get_running_app().db.get_account(account_id)
         if self.account is not None:
@@ -1992,29 +1968,19 @@ class ShareQRScreen(Screen):
         self.qr_path = None
         self.qr_image.source = ""
         self.status.text = ""
-        self.pwd_field["input"].text = ""
-        self.pwd_field2["input"].text = ""
+        self._generate_qr()
 
-    def on_leave(self, *args):
-        self.pwd_field["input"].text = ""
-        self.pwd_field2["input"].text = ""
-
-    def on_generate(self, *_args):
+    def _generate_qr(self):
         if self.account is None:
             return
-        password = self.pwd_field["input"].text
-        confirm = self.pwd_field2["input"].text
-        if not password:
-            self.status.text = i18n.tr("Le mot de passe de partage est requis.")
-            self.status.color = STATUS_ERROR
-            return
-        if password != confirm:
-            self.status.text = i18n.tr("Les deux mots de passe ne correspondent pas.")
+        secret = (self.account.get("identifiant") or "").strip()
+        if not secret:
+            self.status.text = i18n.tr("La clé secrète du compte est vide.")
             self.status.color = STATUS_ERROR
             return
         try:
             payload = qr_bridge.build_share_payload(self.account)
-            blob = qr_bridge.encrypt_payload(payload, password)
+            blob = qr_bridge.encrypt_payload(payload, secret)
             share_dir = os.path.join(App.get_running_app().user_data_dir,
                                      "qr_partages")
             os.makedirs(share_dir, exist_ok=True)
@@ -2032,8 +1998,6 @@ class ShareQRScreen(Screen):
         self.qr_image.reload()
         self.status.text = i18n.tr("QR code généré et chiffré.")
         self.status.color = STATUS_OK
-        self.pwd_field["input"].text = ""
-        self.pwd_field2["input"].text = ""
 
     def on_save(self, *_args):
         if not self.qr_path or not os.path.exists(self.qr_path):
@@ -2059,6 +2023,7 @@ class ShareQRScreen(Screen):
             self.manager.get_screen("account_details").open_account(
                 self.account["id"])
         self.manager.current = "account_details"
+
 
 
 class ScanFrame(FloatLayout):
@@ -2123,7 +2088,7 @@ class ScannerScreen(Screen):
             "dans le cadre pour le scanner.", 14, color_key="GREY")
         root.add_widget(self.lbl_hint)
 
-        self.btn_import = create_button("Importer une image QR", accent=True,
+        self.btn_import = create_button("Importer une image du code QR", accent=True,
                                         icon="image-multiple")
         self.btn_import.bind(on_release=self.open_filechooser)
         root.add_widget(self.btn_import)
@@ -2252,8 +2217,8 @@ class ScannerScreen(Screen):
                             spacing=dp(12))
         content.add_widget(create_label(
             "Ce QR code est un partage chiffré.\n"
-            "Saisissez le mot de passe de partage.", 14, halign="left"))
-        input_field = create_input("Mot de passe de partage", password=True)
+            "Saisis la clé secrète du compte.", 14, halign="left"))
+        input_field = create_input("Clé secrète du compte", password=True)
         content.add_widget(input_field)
         lbl_status = create_status()
         content.add_widget(lbl_status)
@@ -2272,7 +2237,7 @@ class ScannerScreen(Screen):
         def start_decrypt(_btn):
             password = input_field.text
             if not password:
-                lbl_status.text = i18n.tr("Le mot de passe est requis.")
+                lbl_status.text = i18n.tr("La clé secrète est requise.")
                 lbl_status.color = STATUS_ERROR
                 return
             lbl_status.text = i18n.tr("Déchiffrement…")
@@ -2288,7 +2253,9 @@ class ScannerScreen(Screen):
     def _on_share_decrypted(self, task, popup, btn_ok, lbl_status):
         btn_ok.disabled = False
         if task.error is not None:
-            lbl_status.text = friendly_error("Impossible de lire cette image. Vérifie le fichier.", task.error, "lecture_image_qr")
+            lbl_status.text = friendly_error(
+                "Clé secrète incorrecte ou QR code corrompu.", task.error,
+                "dechiffrement_partage")
             lbl_status.color = STATUS_ERROR
             return
         popup.dismiss()
@@ -2893,11 +2860,11 @@ class TransferImportScreen(Screen):
         root.add_widget(self.lbl_progress)
 
         btns = BoxLayout(spacing=dp(10), size_hint=(1, None), height=dp(48))
-        btn_scan = create_button("Scanner un QR", height=48, font_size=14,
+        btn_scan = create_button("Importer le code QR", height=48, font_size=14,
                                  icon="qrcode")
         btn_scan.bind(on_release=self._go_scan)
         btns.add_widget(btn_scan)
-        btn_gallery = create_button("Importer depuis la galerie",
+        btn_gallery = create_button("Importer une image du code QR",
                                     height=48, font_size=14,
                                     icon="image-multiple")
         btn_gallery.bind(on_release=self._go_gallery)
