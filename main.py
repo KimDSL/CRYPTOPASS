@@ -1004,7 +1004,8 @@ class SideMenu(FloatLayout):
         ("swap-horizontal", "Transférer des comptes", "transfer"),
         ("speedometer", "Comparer les algorithmes", "algorithms"),
         ("shield-check", "Vérificateur cryptographique", "verifier"),
-        ("theme-light-dark", "Thème clair / sombre", "__theme"),
+        ("cog", "Paramètres", "settings"),
+        ("information", "À propos", "about"),
     ]
 
     def __init__(self, on_action, **kwargs):
@@ -1221,19 +1222,10 @@ class VaultScreen(Screen):
         if target == "__add":
             self.open_add_sheet(None)
             return
-        if target == "__theme":
-            self.toggle_theme(None)
-            return
         if target == "__lock":
             self.lock_app(None)
             return
         self.manager.current = target
-
-    def toggle_theme(self, instance):
-        app = App.get_running_app()
-        new_mode = "sombre" if _current_theme["mode"] == "clair" else "clair"
-        app.save_settings({"mode": new_mode})
-        app.rebuild_interface()
 
     def lock_app(self, instance):
         app = App.get_running_app()
@@ -3447,6 +3439,242 @@ class AlgorithmsScreen(Screen):
                                               height=dp(10)))
 
 
+def settings_row(icon_name, title, subtitle, on_release):
+    """Ligne de paramètres : carte cliquable avec icône, titre, description."""
+    colors = theme_colors()
+
+    btn = Button(size_hint=(1, None), height=dp(68),
+                 background_normal="", background_down="",
+                 background_color=(0, 0, 0, 0))
+
+    def paint(widget, *args):
+        widget.canvas.before.clear()
+        with widget.canvas.before:
+            Color(*colors["CARD"])
+            RoundedRectangle(pos=widget.pos, size=widget.size,
+                             radius=[dp(14)])
+
+    btn.bind(pos=paint, size=paint)
+
+    row = BoxLayout(spacing=dp(12), padding=dp(12))
+    glyph_label = Label(text=icons.glyph(icon_name),
+                        font_name=icons.FONT_NAME, font_size=sp(26),
+                        color=accent_color(), size_hint=(None, 1))
+    glyph_label.width = dp(40)
+    row.add_widget(glyph_label)
+    column = BoxLayout(orientation="vertical", spacing=dp(2))
+    column.add_widget(create_label(title, 15, bold=True, halign="left"))
+    column.add_widget(create_label(subtitle, 12, color_key="GREY",
+                                   halign="left"))
+    row.add_widget(column)
+
+    content = AnchorLayout()
+    content.add_widget(row)
+    btn.add_widget(content)
+    content.size = btn.size
+    content.pos = btn.pos
+    btn.bind(pos=content.setter("pos"), size=content.setter("size"))
+    btn.bind(on_release=on_release)
+    return btn
+
+
+def settings_header(screen, title, back_target):
+    """En-tête commun des pages de paramètres : Retour + titre."""
+    header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+    back = create_button("Retour", height=48, font_size=14,
+                         icon="arrow-left")
+    back.size_hint_x = None
+    back.width = dp(110)
+    back.bind(on_release=lambda *_: setattr(screen.manager, "current",
+                                            back_target))
+    header.add_widget(back)
+    label = create_label(title, 18, bold=True, halign="left")
+    label.size_hint_x = 1
+    header.add_widget(label)
+    return header
+
+
+class SettingsScreen(Screen):
+    """Page 24 : paramètres généraux, organisés par catégories."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        scroll_root = ScrollView()
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(10),
+                         size_hint_y=None)
+        root.bind(minimum_height=root.setter("height"))
+
+        root.add_widget(settings_header(self, "Paramètres", "vault"))
+
+        root.add_widget(section_title("Apparence"))
+        self.row_theme = settings_row(
+            "theme-light-dark", "Thème clair / sombre",
+            "Choisissez le thème, changement immédiat",
+            lambda *_: setattr(self.manager, "current", "theme"))
+        root.add_widget(self.row_theme)
+
+        root.add_widget(section_title("Informations"))
+        self.row_algorithms = settings_row(
+            "speedometer", "Comparer les algorithmes",
+            "Temps de génération et de vérification",
+            lambda *_: setattr(self.manager, "current", "algorithms"))
+        root.add_widget(self.row_algorithms)
+        self.row_about = settings_row(
+            "information", "À propos de LARACRYPT",
+            "Version et description du projet",
+            lambda *_: setattr(self.manager, "current", "about"))
+        root.add_widget(self.row_about)
+
+        root.add_widget(Label(size_hint=(1, 1)))
+        root.add_widget(create_label("Version 1.0", 12, color_key="GREY"))
+        scroll_root.add_widget(root)
+        self.add_widget(scroll_root)
+
+
+class ThemePreview(BoxLayout):
+    """Mini-maquette colorée d'un thème (page 25)."""
+
+    def __init__(self, mode, **kwargs):
+        super().__init__(**kwargs)
+        theme = THEMES[mode]
+        with self.canvas:
+            Color(*theme["BACKGROUND"])
+            self.bg = RoundedRectangle(pos=self.pos, size=self.size,
+                                       radius=[dp(8)])
+            Color(*theme["CARD"])
+            self.card = RoundedRectangle(radius=[dp(4)])
+            Color(*theme["TEXT"])
+            self.text_line = RoundedRectangle(radius=[dp(2)])
+        self.bind(pos=self._repaint, size=self._repaint)
+        self._repaint()
+
+    def _repaint(self, *args):
+        self.bg.pos = self.pos
+        self.bg.size = self.size
+        self.card.pos = (self.x + dp(8), self.y + dp(20))
+        self.card.size = (self.width - dp(16), dp(28))
+        self.text_line.pos = (self.x + dp(14), self.y + dp(32))
+        self.text_line.size = (dp(60), dp(4))
+
+
+class ThemeScreen(Screen):
+    """Page 25 : choix du thème clair / sombre, changement immédiat."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(12))
+
+        root.add_widget(settings_header(self, "Apparence", "settings"))
+        root.add_widget(create_label(
+            "Choisissez le thème de LARACRYPT. Le changement est "
+            "immédiat et conservé.", 13, color_key="GREY", halign="left"))
+
+        self.card_clair = self._make_card("clair", "Clair")
+        self.card_sombre = self._make_card("sombre", "Sombre")
+        root.add_widget(self.card_clair)
+        root.add_widget(self.card_sombre)
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def _make_card(self, mode, title):
+        colors = theme_colors()
+        btn = Button(size_hint=(1, None), height=dp(150),
+                     background_normal="", background_down="",
+                     background_color=(0, 0, 0, 0))
+
+        def paint(widget, *args):
+            widget.canvas.before.clear()
+            with widget.canvas.before:
+                Color(*colors["CARD"])
+                RoundedRectangle(pos=widget.pos, size=widget.size,
+                                 radius=[dp(14)])
+
+        btn.bind(pos=paint, size=paint)
+
+        column = BoxLayout(orientation="vertical", spacing=dp(8),
+                           padding=dp(12))
+        column.add_widget(ThemePreview(mode, size_hint=(1, None),
+                                       height=dp(70)))
+        row = BoxLayout(spacing=dp(8))
+        row.add_widget(create_label(title, 16, bold=True, halign="left"))
+        row.add_widget(Label(size_hint=(1, 1)))
+        check = Label(text="", font_name=icons.FONT_NAME, font_size=sp(24),
+                      color=accent_color(), size_hint=(None, 1))
+        check.width = dp(36)
+        row.add_widget(check)
+        btn.check = check
+        column.add_widget(row)
+
+        content = AnchorLayout()
+        content.add_widget(column)
+        btn.add_widget(content)
+        content.size = btn.size
+        content.pos = btn.pos
+        btn.bind(pos=content.setter("pos"), size=content.setter("size"))
+        btn.bind(on_release=lambda *_: self.select_mode(mode))
+        return btn
+
+    def select_mode(self, mode):
+        if mode == _current_theme["mode"]:
+            self.refresh_selection()
+            return
+        app = App.get_running_app()
+        app.save_settings({"mode": mode})
+        app.rebuild_interface()
+        # rebuild_interface a recrée les écrans : passer par app.sm,
+        # l'ancien écran n'a plus de manager.
+        screen = app.sm.get_screen("theme")
+        screen.refresh_selection()
+        app.sm.current = "theme"
+
+    def refresh_selection(self):
+        mode = _current_theme["mode"]
+        for card, card_mode in ((self.card_clair, "clair"),
+                                (self.card_sombre, "sombre")):
+            card.check.text = icons.glyph(
+                "checkbox-marked" if card_mode == mode
+                else "checkbox-blank-outline")
+
+    def on_pre_enter(self, *_):
+        self.refresh_selection()
+
+
+class AboutScreen(Screen):
+    """Page 29 : à propos de LARACRYPT."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        scroll_root = ScrollView()
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(12),
+                         size_hint_y=None)
+        root.bind(minimum_height=root.setter("height"))
+
+        root.add_widget(settings_header(self, "À propos", "settings"))
+        root.add_widget(Label(size_hint=(1, None), height=dp(12)))
+        root.add_widget(logo_image(90))
+        root.add_widget(create_label("LARACRYPT", 22, bold=True))
+        self.lbl_version = create_label("Version 1.0", 14, color_key="GREY")
+        root.add_widget(self.lbl_version)
+        root.add_widget(create_label(
+            "LARACRYPT est une application expérimentale "
+            "d'authentification cryptographique intégrant RSA, ElGamal et "
+            "Merkle-Hellman. Elle permet la génération et la vérification "
+            "locale de codes d'authentification dans une architecture "
+            "fonctionnant hors connexion.", 14, color_key="GREY",
+            halign="left"))
+        root.add_widget(create_label(
+            "Projet d'ingénierie à but expérimental et pédagogique.",
+            12, color_key="GREY", halign="left"))
+        self.row_algorithms = settings_row(
+            "speedometer", "Informations sur les algorithmes",
+            "RSA, ElGamal et Merkle-Hellman",
+            lambda *_: setattr(self.manager, "current", "algorithms"))
+        root.add_widget(self.row_algorithms)
+        root.add_widget(Label(size_hint=(1, 1)))
+        scroll_root.add_widget(root)
+        self.add_widget(scroll_root)
+
+
 # ----------------------------------------------------------------------
 # Application
 # ----------------------------------------------------------------------
@@ -3485,6 +3713,9 @@ class LARACRYPTApp(App):
         self.sm.add_widget(TransferConfirmScreen(name="transfer_confirm"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
+        self.sm.add_widget(SettingsScreen(name="settings"))
+        self.sm.add_widget(ThemeScreen(name="theme"))
+        self.sm.add_widget(AboutScreen(name="about"))
         self.sm.current = "welcome"
 
         return self.sm
@@ -3498,17 +3729,27 @@ class LARACRYPTApp(App):
         return os.path.join(self.user_data_dir, "settings.json")
 
     def _load_settings(self):
-        try:
-            with open(self._settings_file(), "r", encoding="utf-8") as handle:
-                data = json.load(handle)
-            mode = data.get("mode", "clair")
-        except Exception:
-            mode = "clair"
+        mode = self.db.get_pref("mode")
+        if mode not in THEMES:
+            # Compatibilité avec l'ancien fichier settings.json.
+            try:
+                with open(self._settings_file(), "r", encoding="utf-8") as handle:
+                    mode = json.load(handle).get("mode", "clair")
+            except Exception:
+                mode = "clair"
         _current_theme["mode"] = mode if mode in THEMES else "clair"
 
     def save_settings(self, patch):
         data = {"mode": _current_theme["mode"]}
         data.update(patch)
+        if "mode" in patch and patch["mode"] in THEMES:
+            _current_theme["mode"] = patch["mode"]
+            data["mode"] = patch["mode"]
+        for key, value in data.items():
+            try:
+                self.db.set_pref(key, str(value))
+            except Exception:
+                pass
         try:
             with open(self._settings_file(), "w", encoding="utf-8") as handle:
                 json.dump(data, handle)
@@ -3548,6 +3789,9 @@ class LARACRYPTApp(App):
         self.sm.add_widget(TransferConfirmScreen(name="transfer_confirm"))
         self.sm.add_widget(VerifierScreen(name="verifier"))
         self.sm.add_widget(AlgorithmsScreen(name="algorithms"))
+        self.sm.add_widget(SettingsScreen(name="settings"))
+        self.sm.add_widget(ThemeScreen(name="theme"))
+        self.sm.add_widget(AboutScreen(name="about"))
         self.sm.current = current if self.sm.has_screen(current) else "welcome"
 
     # --- Threads ---------------------------------------------------------

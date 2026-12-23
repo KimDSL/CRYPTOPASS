@@ -2,9 +2,11 @@
 
 SQLite embarquée, disponible sur Android comme sur ordinateur.
 
-Deux tables :
+Tables :
   - users    : verrouillage local de l'application (AuthLock)
   - accounts : comptes 2FA enrôlés (service, algorithme, clés)
+  - security : données de sécurité locales (PIN haché)
+  - prefs    : préférences (thème, langue, options)
 """
 
 import hashlib
@@ -36,6 +38,11 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 
 CREATE TABLE IF NOT EXISTS security (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS prefs (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
@@ -134,6 +141,22 @@ class AppDatabase:
     def has_users(self) -> bool:
         row = self._conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()
         return row["n"] > 0
+
+    # ------------------------------------------------------------------
+    # Préférences de l'application (thème, langue, options)
+    # ------------------------------------------------------------------
+
+    def get_pref(self, key: str, default=None):
+        row = self._conn.execute(
+            "SELECT value FROM prefs WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_pref(self, key: str, value: str):
+        self._conn.execute(
+            "INSERT INTO prefs (key, value) VALUES (?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value))
+        self._conn.commit()
 
     # ------------------------------------------------------------------
     # Données de sécurité locales (PIN), toujours hachées

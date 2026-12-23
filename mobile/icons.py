@@ -22,6 +22,7 @@ GLYPHS = {
     "cached": "F00E8",
     "camera": "F0100",
     "chart-bar": "F0128",
+    "cog": "F0493",
     "check": "F012C",
     "check-circle": "F05E0",
     "checkbox-blank-outline": "F0131",
