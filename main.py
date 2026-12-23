@@ -290,6 +290,7 @@ def create_badge(algo):
                          halign="center")
     label.color = palette[1]
     pill.add_widget(label)
+    paint(pill)
     return pill
 
 
@@ -1184,9 +1185,12 @@ class AccountCard(BoxLayout):
             self.lbl_code.text = f"{code[:3]} {code[3:]}"
             self.elapsed_ms = result["elapsed_ms"]
 
+        algo_label = ALGO_LABELS.get(self.account["algo"],
+                                     self.account["algo"])
+        meta = f"{algo_label} · Clé ••••"
         if getattr(self, "elapsed_ms", None) is not None:
-            self.lbl_meta.text = (f"Clé ••••  ·  "
-                                  f"{self.elapsed_ms:.2f} ms")
+            meta += f" · {self.elapsed_ms:.2f} ms"
+        self.lbl_meta.text = meta
 
 
 def avatar_circle(text, size_dp=40):
@@ -1989,9 +1993,16 @@ class ShareQRScreen(Screen):
                         f"_{int(time.time())}.png")
             self.qr_path = os.path.join(share_dir, filename)
             qr_bridge.encode_payload_png(blob, self.qr_path)
-        except Exception:
+        except Exception as error:
             self.qr_path = None
-            self.status.text = i18n.tr("Échec de génération du QR code.")
+            try:
+                from kivy.logger import Logger
+                Logger.exception("Génération QR partage: %s", error)
+            except Exception:
+                pass
+            self.status.text = (
+                i18n.tr("Échec de génération du QR code.")
+                + f" ({type(error).__name__})")
             self.status.color = STATUS_ERROR
             return
         self.qr_image.source = self.qr_path
@@ -2088,6 +2099,11 @@ class ScannerScreen(Screen):
             "dans le cadre pour le scanner.", 14, color_key="GREY")
         root.add_widget(self.lbl_hint)
 
+        self.btn_camera = create_button("Scanner avec la caméra",
+                                        icon="camera")
+        self.btn_camera.bind(on_release=self._start_camera_clicked)
+        root.add_widget(self.btn_camera)
+
         self.btn_import = create_button("Importer une image du code QR", accent=True,
                                         icon="image-multiple")
         self.btn_import.bind(on_release=self.open_filechooser)
@@ -2146,7 +2162,29 @@ class ScannerScreen(Screen):
         self.status.text = i18n.tr("QR code non reconnu : ce n'est pas un format LARACRYPT.")
         self.status.color = STATUS_ERROR
 
+    def _start_camera_clicked(self, *_args):
+        self.status.text = ""
+        self._try_start_camera()
+
+    def _on_gallery_bytes(self, data):
+        if data is None:
+            self.status.text = i18n.tr("Aucune image sélectionnée.")
+            self.status.color = STATUS_ERROR
+            return
+        payload = qr_bridge.decode_image_bytes(data)
+        if payload is None:
+            self.status.text = i18n.tr(
+                "Aucun code QR LARACRYPT détecté dans cette image.")
+            self.status.color = STATUS_ERROR
+            return
+        self.handle_payload(payload)
+
     def open_filechooser(self, instance):
+        from kivy.utils import platform as kivy_platform
+        if kivy_platform == "android":
+            from mobile import android_utils
+            android_utils.pick_image(self._on_gallery_bytes)
+            return
         chooser = FileChooserIconView(filters=["*.png", "*.jpg", "*.jpeg"],
                                       path=os.path.expanduser("~"))
         layout = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(8))
@@ -2724,9 +2762,11 @@ class TransferIdentityScreen(Screen):
     def _on_transfer_created(self, task):
         self.btn_confirm.disabled = False
         if task.error is not None:
-            self.status.text = friendly_error(
-                "La génération du transfert a échoué. Réessaie.",
-                task.error, "generation_transfert")
+            self.status.text = (
+                friendly_error(
+                    "La génération du transfert a échoué. Réessaie.",
+                    task.error, "generation_transfert")
+                + f" ({type(task.error).__name__})")
             self.status.color = STATUS_ERROR
             return
         tid, fragments = task.result
@@ -2796,11 +2836,24 @@ class TransferShowScreen(Screen):
         self.dir_path = os.path.join(app.user_data_dir, "qr_transferts",
                                      "transfert_" + tid)
         os.makedirs(self.dir_path, exist_ok=True)
-        for fragment in fragments:
-            qr_bridge.encode_payload_png(
-                fragment, os.path.join(self.dir_path,
-                                       "transfert_%s_%d.png"
-                                       % (tid, fragment["seq"] + 1)))
+        try:
+            for fragment in fragments:
+                qr_bridge.encode_payload_png(
+                    fragment, os.path.join(
+                        self.dir_path,
+                        "transfert_%s_%d.png"
+                        % (tid, fragment["seq"] + 1)))
+        except Exception as error:
+            try:
+                from kivy.logger import Logger
+                Logger.exception("Génération QR transfert: %s", error)
+            except Exception:
+                pass
+            self.status.text = (
+                i18n.tr("Échec de génération du QR code.")
+                + f" ({type(error).__name__})")
+            self.status.color = STATUS_ERROR
+            return
         self.status.text = (
             i18n.tr("Images enregistrées dans : ") + self.dir_path)
         self.status.color = STATUS_OK
@@ -4596,6 +4649,11 @@ class LARACRYPTApp(App):
                 task.result = function(*args)
             except Exception as error:  # propagé à l'UI via task.error
                 task.error = error
+                try:
+                    from kivy.logger import Logger
+                    Logger.exception("Erreur asynchrone: %s", error)
+                except Exception:
+                    pass
             Clock.schedule_once(lambda dt: callback(task), 0)
 
         self.executor.submit(worker)

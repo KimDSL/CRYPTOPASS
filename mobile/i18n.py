@@ -364,6 +364,9 @@ EN = {
     "Créer le profil": "Create the profile",
     "Aucun profil sélectionné": "No profile selected",
     "Créez un profil local : e-mail, nom d'utilisateur et mot de passe.": "Create a local profile: email, username and password.",
+    # Complement 8 : scanner caméra et galerie Android.
+    "Scanner avec la caméra": "Scan with camera",
+    "Aucune image sélectionnée.": "No image selected.",
     # Complement 7 : partage simplifié et options d import.
     "Le QR code est chiffré avec la clé secrète du compte. Sur l'autre téléphone, saisis cette clé pour importer la configuration.": "The QR code is encrypted with the account secret key. On the other phone, enter this key to import the configuration.",
     "La clé secrète du compte est vide.": "The account secret key is empty.",

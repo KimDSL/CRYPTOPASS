@@ -18,10 +18,10 @@ package.domain = org.laracrypt
 source.dir = .
 
 # (list) Source files to include (leave empty to include all the files)
-source.include_exts = py,png,jpg,kv,atlas,ttf
+source.include_exts = py,png,jpg,kv,atlas,ttf,wav
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = main.py,mobile/*,shared/*,assets/*
+source.include_patterns = main.py,mobile/*,shared/*,assets/*,kivy_garden/*
 
 # (list) Source files to exclude (leave empty to not exclude anything)
 #source.exclude_exts = spec
@@ -42,7 +42,7 @@ version = 1.0
 
 # (list) Application requirements
 # comma separated e.g. requirements = sqlite3,kivy
-requirements = python3,kivy,qrcode,pypng,cryptography
+requirements = python3,kivy,qrcode,pypng,pillow,pyzbar,cryptography
 
 # (str) Source locale de python-for-android (évite le clone Git,
 # bloqué dans cet environnement ; archive master téléchargée via curl)

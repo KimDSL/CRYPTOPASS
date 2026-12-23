@@ -20,28 +20,41 @@ PAYLOAD_VERSION = 1
 # Génération
 # ----------------------------------------------------------------------
 
+def _log_exception(context, error):
+    """Écrit l'erreur dans les logs Kivy (logcat sur Android)."""
+    try:
+        from kivy.logger import Logger
+        Logger.exception("%s: %s", context, error)
+    except Exception:
+        pass
+
+
 def encode_payload_png(payload: dict, out_path: str) -> str:
     """Écrit le code QR du payload dans out_path (PNG). Renvoie le chemin."""
-    from qrcode.main import QRCode
-    from qrcode.constants import ERROR_CORRECT_M
-
     try:
-        from qrcode.image.pypng import PymPNGImage
-        image_factory = PymPNGImage
-    except ImportError:
-        image_factory = None
+        from qrcode.main import QRCode
+        from qrcode.constants import ERROR_CORRECT_M
 
-    qr = QRCode(error_correction=ERROR_CORRECT_M, border=3, box_size=8)
-    qr.add_data(json.dumps(payload, separators=(",", ":")))
-    qr.make(fit=True)
+        try:
+            from qrcode.image.pypng import PymPNGImage
+            image_factory = PymPNGImage
+        except ImportError:
+            image_factory = None
 
-    if image_factory is not None:
-        image = qr.make_image(image_factory=image_factory)
-        image.save(out_path)
-    else:
-        # Dernier recours : qrcode écrit alors un PNG via PIL si présent.
-        image = qr.make_image()
-        image.save(out_path)
+        qr = QRCode(error_correction=ERROR_CORRECT_M, border=3, box_size=8)
+        qr.add_data(json.dumps(payload, separators=(",", ":")))
+        qr.make(fit=True)
+
+        if image_factory is not None:
+            image = qr.make_image(image_factory=image_factory)
+            image.save(out_path)
+        else:
+            # Dernier recours : qrcode écrit alors un PNG via PIL si présent.
+            image = qr.make_image()
+            image.save(out_path)
+    except Exception as error:
+        _log_exception("encode_payload_png", error)
+        raise
 
     return out_path
 
@@ -158,18 +171,22 @@ def has_decoder() -> bool:
         return False
 
 
-def decode_image_file(image_path: str):
-    """Décode un QR depuis un fichier image. Renvoie le payload ou None."""
+def decode_image_bytes(data: bytes):
+    """Décode un QR depuis les octets d'une image. Payload ou None."""
+    if not data:
+        return None
     try:
+        from io import BytesIO
         from PIL import Image
         from pyzbar.pyzbar import decode
     except Exception:
         return None
 
     try:
-        with Image.open(image_path) as image:
+        with Image.open(BytesIO(data)) as image:
             results = decode(image.convert("RGB"))
-    except Exception:
+    except Exception as error:
+        _log_exception("decode_image_bytes", error)
         return None
 
     for result in results:
@@ -177,6 +194,15 @@ def decode_image_file(image_path: str):
         if payload is not None:
             return payload
     return None
+
+
+def decode_image_file(image_path: str):
+    """Décode un QR depuis un fichier image. Renvoie le payload ou None."""
+    try:
+        with open(image_path, "rb") as handle:
+            return decode_image_bytes(handle.read())
+    except Exception:
+        return None
 
 
 def parse_any_payload(raw):
