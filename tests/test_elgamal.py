@@ -100,4 +100,10 @@ def test_mauvaise_cle_refusee():
 
     ciphertext = elgamal.encrypt_int(message, k1)
 
-    assert elgamal.decrypt_int(ciphertext, k2) != message
+    try:
+        dechiffre = elgamal.decrypt_int(ciphertext, k2)
+    except ValueError:
+        # Mauvaise clé refusée par les contrôles de cohérence
+        # du chiffré (valeurs hors du module de la mauvaise clé).
+        return
+    assert dechiffre != message
