@@ -357,6 +357,13 @@ EN = {
     "Déchiffrement impossible : mot de passe incorrect ou données corrompues.": "Decryption failed: incorrect password or corrupted data.",
     "L'enrôlement a échoué. Réessaie.": "Enrollment failed. Try again.",
     "La comparaison a échoué. Réessaie.": "Comparison failed. Try again.",
+    # Complement 4 : profils utilisateurs.
+    "E-mail": "Email",
+    "Nom d'utilisateur": "Username",
+    "Ajouter un compte utilisateur": "Add a user account",
+    "Créer le profil": "Create the profile",
+    "Aucun profil sélectionné": "No profile selected",
+    "Créez un profil local : e-mail, nom d'utilisateur et mot de passe.": "Create a local profile: email, username and password.",
 }
 
 

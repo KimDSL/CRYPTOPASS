@@ -409,7 +409,9 @@ class WelcomeScreen(Screen):
             self.manager.current = "features"
 
     def on_guest(self, instance):
-        App.get_running_app().enter_vault()
+        app = App.get_running_app()
+        app.set_current_user(None)
+        app.enter_vault()
 
 
 class FeaturesScreen(Screen):
@@ -511,6 +513,10 @@ class RegisterScreen(Screen):
             "paramètres cryptographiques.", 14, color_key="GREY",
             halign="left"))
 
+        self.field_email = create_input("E-mail")
+        self.field_username = create_input("Nom d'utilisateur")
+        root.add_widget(self.field_email)
+        root.add_widget(self.field_username)
         self.field_password = self._password_field("Mot de passe")
         self.field_confirm = self._password_field("Confirmer le mot de passe")
         root.add_widget(self.field_password["row"])
@@ -604,14 +610,77 @@ class RegisterScreen(Screen):
             self.status.color = STATUS_ERROR
             return
 
-        # Un seul profil local de coffre : identifiants internes fixes,
-        # la protection repose sur le mot de passe (haché PBKDF2).
-        ok, message = App.get_running_app().db.register_user(
-            "lara@laracrypt.local", "lara", password)
-        self.status.text = message
+        app = App.get_running_app()
+        email = self.field_email.text.strip()
+        username = self.field_username.text.strip()
+        ok, message = app.db.register_user(email, username, password)
+        self.status.text = i18n.tr(message)
         self.status.color = STATUS_OK if ok else STATUS_ERROR
         if ok:
+            user = next((u for u in app.db.list_users()
+                         if u["email"].lower() == email.lower()), None)
+            app.set_current_user(user)
             self.manager.current = "pin"
+
+
+class AddUserScreen(Screen):
+    """Ajout d'un profil utilisateur depuis le menu latéral."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(28), spacing=dp(12))
+
+        header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
+        back = create_button("Retour", height=48, font_size=14,
+                             icon="arrow-left")
+        back.size_hint_x = None
+        back.width = dp(110)
+        back.bind(on_release=lambda *_: setattr(self.manager, "current",
+                                                "vault"))
+        header.add_widget(back)
+        label = create_label("Ajouter un compte utilisateur", 19, bold=True,
+                             halign="left")
+        label.size_hint_x = 1
+        header.add_widget(label)
+        root.add_widget(header)
+        root.add_widget(create_label(
+            "Créez un profil local : e-mail, nom d'utilisateur et mot de passe.",
+            14, color_key="GREY", halign="left"))
+        self.field_email = create_input("E-mail")
+        self.field_username = create_input("Nom d'utilisateur")
+        self.field_password = create_input("Mot de passe", password=True)
+        self.field_confirm = create_input("Confirmer le mot de passe",
+                                          password=True)
+        self.status = create_status()
+        for field in (self.field_email, self.field_username,
+                      self.field_password, self.field_confirm, self.status):
+            root.add_widget(field)
+        root.add_widget(Label(size_hint=(1, 1)))
+        btn = create_button("Créer le profil", accent=True,
+                            icon="account-group")
+        btn.bind(on_release=self.on_submit)
+        root.add_widget(btn)
+        self.add_widget(root)
+
+    def on_submit(self, instance):
+        app = App.get_running_app()
+        email = self.field_email.text.strip()
+        username = self.field_username.text.strip()
+        password = self.field_password.text
+        confirm = self.field_confirm.text
+        if password != confirm:
+            self.status.text = i18n.tr(
+                "Les mots de passe ne correspondent pas.")
+            self.status.color = STATUS_ERROR
+            return
+        ok, message = app.db.register_user(email, username, password)
+        self.status.text = i18n.tr(message)
+        self.status.color = STATUS_OK if ok else STATUS_ERROR
+        if not ok:
+            return
+        user = next((u for u in app.db.list_users()
+                     if u["email"].lower() == email.lower()), None)
+        app.switch_user(user)
 
 
 class PinScreen(Screen):
@@ -929,10 +998,16 @@ class LoginScreen(Screen):
             message = ("Coffre déverrouillé." if ok
                        else "Code PIN incorrect.")
         else:
-            ok, _user, message = app.db.verify_login(
+            ok, user, message = app.db.verify_login(
                 self.field_identifier.text, self.field_password.text)
         if ok:
             self._failures = 0
+            if not self._pin_mode and user:
+                app.set_current_user(user)
+            elif app.get_current_user() is None:
+                users = app.db.list_users()
+                if users:
+                    app.set_current_user(users[0])
             self.status.text = i18n.tr(message)
             self.status.color = STATUS_OK
             Clock.schedule_once(lambda *_: app.enter_vault(), 0.3)
@@ -1093,13 +1168,55 @@ class AccountCard(BoxLayout):
                                   f"{remaining:.1f} s")
 
 
+def avatar_circle(text, size_dp=40):
+    """Pastille circulaire avec les initiales d'un profil."""
+    box = BoxLayout(size_hint=(None, None), size=(dp(size_dp), dp(size_dp)))
+    box.add_widget(Label(text=text, bold=True,
+                         font_size=sp(size_dp * 0.38), color=(1, 1, 1, 1)))
+
+    def paint(widget, *args):
+        widget.canvas.before.clear()
+        with widget.canvas.before:
+            Color(*accent_color())
+            Ellipse(pos=widget.pos, size=widget.size)
+
+    box.bind(pos=paint, size=paint)
+    paint(box)
+    return box
+
+
+def user_initials(user):
+    """Initiales d'un profil : username ou préfixe e-mail."""
+    if not user:
+        return "?"
+    name = user.get("username") or user.get("email") or "?"
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in name)
+    parts = cleaned.split()
+    if len(parts) >= 2:
+        return (parts[0][0] + parts[1][0]).upper()
+    return name[:2].upper()
+
+
+def user_row(user, on_press):
+    """Ligne cliquable d'un profil (pastille + nom)."""
+    button = Button(background_normal="", background_down="",
+                    background_color=(0, 0, 0, 0), size_hint_y=None,
+                    height=dp(48))
+    content = BoxLayout(spacing=dp(10))
+    content.add_widget(avatar_circle(user_initials(user), 36))
+    content.add_widget(create_label(user["username"], 14, halign="left"))
+    button.add_widget(content)
+    button.bind(pos=content.setter("pos"), size=content.setter("size"))
+    button.bind(on_release=lambda *_: on_press(user))
+    return button
+
+
 class SideMenu(FloatLayout):
     """Menu lateral glissant (page 9 du cahier UI/UX)."""
 
     ITEMS = [
         ("home", "Accueil", "__close"),
         ("plus", "Ajouter un compte", "__add"),
-        ("qrcode", "Scanner un QR code", "scanner"),
         ("swap-horizontal", "Transférer des comptes", "transfer"),
         ("speedometer", "Comparer les algorithmes", "algorithms"),
         ("shield-check", "Vérificateur cryptographique", "verifier"),
@@ -1138,6 +1255,11 @@ class SideMenu(FloatLayout):
                                        color_key="GREY", halign="left"))
         self.panel.add_widget(header)
 
+        self.user_box = BoxLayout(orientation="vertical", size_hint_y=None,
+                                  spacing=dp(6))
+        self.user_box.bind(minimum_height=self.user_box.setter("height"))
+        self.panel.add_widget(self.user_box)
+
         for icon_name, label_text, target in self.ITEMS:
             item = create_button(label_text, height=46, font_size=14,
                                  icon=icon_name)
@@ -1156,11 +1278,45 @@ class SideMenu(FloatLayout):
 
         self.add_widget(self.panel)
 
+    def refresh_user_section(self):
+        """Avatar du profil courant, autres profils, ajout de profil."""
+        self.user_box.clear_widgets()
+        app = App.get_running_app()
+        current = app.get_current_user()
+        if current:
+            row = BoxLayout(size_hint_y=None, height=dp(56), spacing=dp(10))
+            row.add_widget(avatar_circle(user_initials(current), 44))
+            col = BoxLayout(orientation="vertical", spacing=dp(2))
+            col.add_widget(create_label(current["username"], 15,
+                                        bold=True, halign="left"))
+            col.add_widget(create_label(current["email"], 12,
+                                        color_key="GREY", halign="left"))
+            row.add_widget(col)
+            self.user_box.add_widget(row)
+        else:
+            self.user_box.add_widget(create_label(
+                "Aucun profil sélectionné", 13, color_key="GREY",
+                halign="left"))
+        for user in app.db.list_users():
+            if current and user["id"] == current["id"]:
+                continue
+            self.user_box.add_widget(user_row(user, self._choose_user))
+        btn_add = create_button("Ajouter un compte utilisateur",
+                                height=44, font_size=13,
+                                icon="account-group")
+        btn_add.bind(on_release=lambda *_: self._choose("__add_user"))
+        self.user_box.add_widget(btn_add)
+
+    def _choose_user(self, user):
+        self.close()
+        App.get_running_app().switch_user(user)
+
     def _choose(self, target):
         self.close()
         self._on_action(target)
 
     def open(self):
+        self.refresh_user_section()
         Animation(x=0, duration=0.2, transition="out_quad").start(
             self.panel)
 
@@ -1265,7 +1421,8 @@ class VaultScreen(Screen):
         self.list_container.clear_widgets()
         self.cards = []
         width_dp = (App.get_running_app().sm.width - dp(36)) / 1.0
-        accounts = App.get_running_app().db.list_accounts()
+        app = App.get_running_app()
+        accounts = app.db.list_accounts_for_user(app.current_user_id)
 
         for account in accounts:
             card = AccountCard(account, self.confirm_delete,
@@ -1341,6 +1498,9 @@ class VaultScreen(Screen):
             return
         if target == "__lock":
             self.lock_app(None)
+            return
+        if target == "__add_user":
+            self.manager.current = "add_user"
             return
         self.manager.current = target
 
@@ -1501,8 +1661,10 @@ class AddAccountScreen(Screen):
             return
 
         service, identifiant, algo = self._pending
-        account_id, message = App.get_running_app().db.add_account(
-            service, identifiant, algo, task.result)
+        app = App.get_running_app()
+        account_id, message = app.db.add_account(
+            service, identifiant, algo, task.result,
+            user_id=app.current_user_id)
         if account_id is None:
             self.status.text = message
             self.status.color = STATUS_ERROR
@@ -2203,7 +2365,7 @@ def _find_duplicate_account(service, identifiant):
     app = App.get_running_app()
     service_clean = (service or "").strip().lower()
     ident_clean = (identifiant or "").strip().lower()
-    for account in app.db.list_accounts():
+    for account in app.db.list_accounts_for_user(app.current_user_id):
         if (account["service"].strip().lower() == service_clean
                 and (account["identifiant"] or "").strip().lower()
                 == ident_clean):
@@ -2327,9 +2489,11 @@ class ImportPreviewScreen(Screen):
         if self.pending is None:
             return
         payload = self.pending
-        account_id, message = App.get_running_app().db.add_account(
+        app = App.get_running_app()
+        account_id, message = app.db.add_account(
             payload.get("service", ""), payload.get("identifiant", ""),
-            payload.get("algo", "RSA"), payload.get("keys", {}))
+            payload.get("algo", "RSA"), payload.get("keys", {}),
+            user_id=app.current_user_id)
         if account_id is None:
             self.status.text = message
             self.status.color = STATUS_ERROR
@@ -2991,7 +3155,8 @@ class TransferConfirmScreen(Screen):
             account_id, message = app.db.add_account(
                 account.get("service", ""),
                 account.get("identifiant", ""),
-                account.get("algo", "RSA"), account.get("keys", {}))
+                account.get("algo", "RSA"), account.get("keys", {}),
+                user_id=app.current_user_id)
             if account_id is not None:
                 added += 1
         self._imported = True
@@ -3122,7 +3287,8 @@ class VerifierScreen(Screen):
         self.refresh_accounts()
 
     def refresh_accounts(self):
-        accounts = App.get_running_app().db.list_accounts()
+        app = App.get_running_app()
+        accounts = app.db.list_accounts_for_user(app.current_user_id)
         labels = [self._account_label(a) for a in accounts]
         self.spinner_account.values = labels
         self.spinner_account.text = labels[0] if labels else i18n.tr("Aucun compte enrôlé")
@@ -3148,7 +3314,8 @@ class VerifierScreen(Screen):
                 f" · {ALGO_LABELS[account['algo']]}")
 
     def _selected_account(self):
-        accounts = App.get_running_app().db.list_accounts()
+        app = App.get_running_app()
+        accounts = app.db.list_accounts_for_user(app.current_user_id)
         for account in accounts:
             if self._account_label(account) == self.spinner_account.text:
                 return account
@@ -3221,9 +3388,11 @@ class VerifierScreen(Screen):
             return
 
         payload = self.pending_payload
-        account_id, message = App.get_running_app().db.add_account(
+        app = App.get_running_app()
+        account_id, message = app.db.add_account(
             payload["service"], payload.get("identifiant", ""),
-            payload["algo"], payload["keys"])
+            payload["algo"], payload["keys"],
+            user_id=app.current_user_id)
         if account_id:
             self.status_enroll.text = f"« {payload['service']} » ajouté au coffre."
             self.status_enroll.color = STATUS_OK
@@ -4123,7 +4292,8 @@ class BackupCreateScreen(Screen):
             {"service": a["service"], "identifiant": a["identifiant"],
              "algo": a["algo"], "keys": a["keys"],
              "created_at": a.get("created_at")}
-            for a in db.list_accounts()
+            for a in db.list_accounts_for_user(
+                App.get_running_app().current_user_id)
         ]
         try:
             blob = backup_lib.create_backup(accounts, db.list_prefs(),
@@ -4252,7 +4422,8 @@ class BackupRestoreScreen(Screen):
         for account in to_import:
             account_id, _message = db.add_account(
                 account["service"], account.get("identifiant", ""),
-                account["algo"], account["keys"])
+                account["algo"], account["keys"],
+                user_id=App.get_running_app().current_user_id)
             if account_id:
                 imported += 1
         for key, value in self._payload["prefs"].items():
@@ -4331,6 +4502,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(WelcomeScreen(name="welcome"))
         self.sm.add_widget(FeaturesScreen(name="features"))
         self.sm.add_widget(RegisterScreen(name="register"))
+        self.sm.add_widget(AddUserScreen(name="add_user"))
         self.sm.add_widget(PinScreen(name="pin"))
         self.sm.add_widget(BiometricScreen(name="biometric"))
         self.sm.add_widget(DoneScreen(name="done"))
@@ -4367,6 +4539,41 @@ class LARACRYPTApp(App):
         return self.sm
 
     def enter_vault(self):
+        self.sm.current = "vault"
+
+    # --- Profils utilisateurs -------------------------------------
+    def get_current_user(self):
+        """Profil actif ; None = mode invité. Initialisé paresseusement."""
+        if not hasattr(self, "_current_user"):
+            self._current_user = False
+        if self._current_user is False:
+            self._current_user = None
+            raw = self.db.get_pref("current_user_id")
+            if raw and raw != "none":
+                try:
+                    self._current_user = self.db.get_user(int(raw))
+                except (TypeError, ValueError):
+                    self._current_user = None
+            if self._current_user is None and raw is None:
+                users = self.db.list_users()
+                if users:
+                    self._current_user = users[0]
+        return self._current_user or None
+
+    @property
+    def current_user_id(self):
+        user = self.get_current_user()
+        return user["id"] if user else None
+
+    def set_current_user(self, user):
+        self._current_user = user
+        self.db.set_pref("current_user_id",
+                         str(user["id"]) if user else "none")
+
+    def switch_user(self, user):
+        """Change de profil et recharge l'interface sur le coffre."""
+        self.set_current_user(user)
+        self.rebuild_interface()
         self.sm.current = "vault"
 
     # --- Apparence -----------------------------------------------------
@@ -4422,6 +4629,7 @@ class LARACRYPTApp(App):
         self.sm.add_widget(WelcomeScreen(name="welcome"))
         self.sm.add_widget(FeaturesScreen(name="features"))
         self.sm.add_widget(RegisterScreen(name="register"))
+        self.sm.add_widget(AddUserScreen(name="add_user"))
         self.sm.add_widget(PinScreen(name="pin"))
         self.sm.add_widget(BiometricScreen(name="biometric"))
         self.sm.add_widget(DoneScreen(name="done"))

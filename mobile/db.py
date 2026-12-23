@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     identifiant TEXT NOT NULL,
     algo        TEXT NOT NULL,
     keys        TEXT NOT NULL,
-    created_at  REAL NOT NULL
+    created_at  REAL NOT NULL,
+    user_id     INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS security (
@@ -79,6 +80,20 @@ class AppDatabase:
             self._conn.execute(
                 "ALTER TABLE accounts ADD COLUMN updated_at REAL")
             self._conn.commit()
+        self._conn.commit()
+
+        # Migration : comptes rattaches a un profil utilisateur.
+        cols = [r[1] for r in
+                self._conn.execute("PRAGMA table_info(accounts)")]
+        if "user_id" not in cols:
+            self._conn.execute(
+                "ALTER TABLE accounts ADD COLUMN user_id INTEGER")
+            self._conn.commit()
+        # Les comptes orphelins rejoignent le premier profil existant.
+        self._conn.execute(
+            "UPDATE accounts SET user_id = (SELECT id FROM users"
+            " ORDER BY id LIMIT 1) WHERE user_id IS NULL AND EXISTS"
+            " (SELECT 1 FROM users)")
         self._conn.commit()
 
     def close(self):
@@ -216,8 +231,9 @@ class AppDatabase:
     # Module 2 : AuthenticatorVault (comptes 2FA)
     # ------------------------------------------------------------------
 
-    def add_account(self, service: str, identifiant: str, algo: str, keys: dict):
-        """Enrôle un compte 2FA avec son algorithme et ses clés de simulation."""
+    def add_account(self, service: str, identifiant: str, algo: str, keys: dict,
+                    user_id=None):
+        """Enrôle un compte 2FA rattaché à un profil (user_id optionnel)."""
         service = (service or "").strip()
         identifiant = (identifiant or "").strip()
 
@@ -227,9 +243,9 @@ class AppDatabase:
             return None, f"Algorithme inconnu : {algo}."
 
         cur = self._conn.execute(
-            "INSERT INTO accounts (service, identifiant, algo, keys, created_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (service, identifiant, algo, json.dumps(keys), time.time()),
+            "INSERT INTO accounts (service, identifiant, algo, keys, created_at,"
+            " user_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (service, identifiant, algo, json.dumps(keys), time.time(), user_id),
         )
         self._conn.commit()
         return cur.lastrowid, "Compte ajouté."
@@ -244,6 +260,37 @@ class AppDatabase:
             account["keys"] = json.loads(account["keys"])
             accounts.append(account)
         return accounts
+
+    def list_accounts_for_user(self, user_id):
+        """Comptes d'un profil ; user_id None = comptes orphelins (invité)."""
+        if user_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM accounts WHERE user_id IS NULL"
+                " ORDER BY service COLLATE NOCASE, id").fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM accounts WHERE user_id = ?"
+                " ORDER BY service COLLATE NOCASE, id", (user_id,)).fetchall()
+        accounts = []
+        for row in rows:
+            account = dict(row)
+            account["keys"] = json.loads(account["keys"])
+            accounts.append(account)
+        return accounts
+
+    def list_users(self):
+        """Profils locaux (id, email, username, created_at)."""
+        rows = self._conn.execute(
+            "SELECT id, email, username, created_at FROM users"
+            " ORDER BY id").fetchall()
+        return [dict(row) for row in rows]
+
+    def get_user(self, user_id: int):
+        if user_id is None:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row is not None else None
 
     def get_account(self, account_id: int):
         row = self._conn.execute(
