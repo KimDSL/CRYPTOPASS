@@ -1163,11 +1163,14 @@ class AccountCard(BoxLayout):
         return query in self.account["service"].lower()
 
     def refresh(self, force=False):
-        """Synchronise code, chrono et jauge sur la période de 30 s."""
-        t = otp_engine.time_counter()
-        new_period = (not force) and t != self.last_counter
-        if force or t != self.last_counter:
+        """Synchronise code, chrono et jauge sur le cycle du compte."""
+        now = time.time()
+        t, remaining = otp_engine.account_window(
+            now, self.account.get("created_at"))
+        new_period = force or t != self.last_counter
+        if new_period:
             self.last_counter = t
+            self.lbl_meta.text = ""
             try:
                 result = otp_engine.generate_otp(self.account["algo"],
                                                  self.account["keys"], t)
@@ -1176,23 +1179,10 @@ class AccountCard(BoxLayout):
             else:
                 code = result["otp"]
                 self.lbl_code.text = f"{code[:3]} {code[3:]}"
-                self.elapsed_ms = result["elapsed_ms"]
 
-        remaining = (otp_engine.WINDOW_SECONDS
-                     - (time.time() % otp_engine.WINDOW_SECONDS))
-        if new_period:
-            # Nouveau code : chrono et jauge démarrent ensemble à 30 s.
-            remaining = float(otp_engine.WINDOW_SECONDS)
+        remaining = max(0.0, min(float(otp_engine.WINDOW_SECONDS), remaining))
         self.bar.set_fraction(remaining / otp_engine.WINDOW_SECONDS)
         self.lbl_countdown.text = f"{remaining:.1f} s"
-
-        algo_label = ALGO_LABELS.get(self.account["algo"],
-                                     self.account["algo"])
-        meta = f"{algo_label} · Clé ••••"
-        if getattr(self, "elapsed_ms", None) is not None:
-            meta += f" · {self.elapsed_ms:.2f} ms"
-        self.lbl_meta.text = meta
-
 
 
 def avatar_circle(text, size_dp=40):
@@ -1870,17 +1860,17 @@ class AccountDetailsScreen(Screen):
     def _refresh_code(self):
         if self.account is None:
             return
+        now = time.time()
+        t, remaining = otp_engine.account_window(
+            now, self.account.get("created_at"))
         try:
             result = otp_engine.generate_otp(self.account["algo"],
-                                             self.account["keys"],
-                                             otp_engine.time_counter())
+                                             self.account["keys"], t)
             code = result["otp"]
         except Exception:
             self.lbl_code.text = i18n.tr("erreur")
             return
         self.lbl_code.text = f"{code[:3]} {code[3:]}"
-        remaining = (otp_engine.WINDOW_SECONDS
-                     - (time.time() % otp_engine.WINDOW_SECONDS))
         self.lbl_remaining.text = (
             i18n.tr("Code actuel · renouvellement dans ")
             + f"{remaining:.0f} s")
@@ -2091,7 +2081,7 @@ class ScannerScreen(Screen):
         header.add_widget(label)
         root.add_widget(header)
 
-        self.camera_slot = BoxLayout(size_hint=(1, 1))
+        self.camera_slot = FloatLayout(size_hint=(1, 1))
         root.add_widget(self.camera_slot)
 
         self.lbl_hint = create_label(
@@ -2130,27 +2120,32 @@ class ScannerScreen(Screen):
         self._stop_camera()
 
     def _try_start_camera(self):
-        self.camera_slot.clear_widgets()
+        self._stop_camera()
         try:
             from kivy_garden.zbarcam import ZBarCam
             self.zbarcam = ZBarCam()
             self.zbarcam.bind(symbols=self._on_symbols)
+            self.zbarcam.size_hint = (1, 1)
             self.camera_slot.add_widget(self.zbarcam)
             self.camera_slot.add_widget(ScanFrame())
         except Exception:
-            self.zbarcam = None
+            self._stop_camera()
             self.lbl_hint.text = (
                 i18n.tr("Caméra indisponible sur cet appareil.\n"
                 "Importez une image QR depuis la galerie ci-dessous."))
 
     def _stop_camera(self):
-        if self.zbarcam is not None:
+        camera = self.zbarcam
+        self.zbarcam = None
+        if camera is not None:
             try:
-                self.zbarcam.release()
+                camera.stop()
             except Exception:
-                pass
-            self.zbarcam = None
-            self.camera_slot.clear_widgets()
+                try:
+                    camera.xcamera.play = False
+                except Exception:
+                    pass
+        self.camera_slot.clear_widgets()
 
     def _on_symbols(self, widget, symbols):
         for symbol in symbols:

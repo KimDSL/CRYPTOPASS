@@ -107,7 +107,7 @@ fullscreen = 0
 
 # (list) Permissions
 # (See https://python-for-android.readthedocs.io/en/latest/buildoptions.html for all the supported syntaxes and properties)
-android.permissions = CAMERA
+android.permissions = CAMERA,READ_MEDIA_IMAGES,READ_EXTERNAL_STORAGE
 android.skip_update = 1
 
 # (list) features (adds uses-feature -tags to manifest)

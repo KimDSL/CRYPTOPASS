@@ -50,6 +50,35 @@ def remaining_seconds(timestamp: float = None, window: int = WINDOW_SECONDS) -> 
     return int(window - (timestamp % window))
 
 
+def account_window(timestamp: float = None, created_at: float = None,
+                   window: int = WINDOW_SECONDS):
+    """Retourne (compteur, secondes restantes) pour le cycle d'un compte.
+
+    Le cycle d'un compte commence à sa date de création, afin que son
+    premier code dispose d'une période complète de 30 secondes. Le
+    compteur reste à zéro ou un cran derrière l'horloge globale : le
+    vérificateur existant accepte cette dérive d'une fenêtre.
+    """
+    if timestamp is None:
+        timestamp = time.time()
+    if created_at is not None:
+        try:
+            created_at = float(created_at)
+            if not math.isfinite(created_at) or created_at > timestamp:
+                raise ValueError
+        except (TypeError, ValueError):
+            created_at = None
+    if created_at is None:
+        return (time_counter(timestamp, window),
+                float(window - (timestamp % window)))
+
+    origin = int(created_at // window)
+    elapsed = max(0.0, timestamp - created_at)
+    counter = origin + int(elapsed // window)
+    remaining = float(window - (elapsed % window))
+    return counter, min(float(window), max(0.0, remaining))
+
+
 def _counter_bytes(t: int) -> bytes:
     return struct.pack(">Q", t & 0xFFFFFFFFFFFFFFFF)
 

@@ -175,8 +175,9 @@ class ZBarCam(AnchorLayout):
         https://github.com/kivy-garden/garden.xcamera/pull/3
         """
         xcamera = self.xcamera
-        shoot_button = xcamera.children[0]
-        xcamera.remove_widget(shoot_button)
+        shoot_button = xcamera.ids.get('shoot_button')
+        if shoot_button is not None:
+            xcamera.remove_widget(shoot_button)
 
     def _on_texture(self, instance):
         self.symbols = self._detect_qrcode_frame(
