@@ -961,7 +961,7 @@ class AccountCard(BoxLayout):
     def _copy_code(self):
         code = self.lbl_code.text.replace(" ", "")
         if code and code not in ("• • •", "erreur"):
-            Clipboard.copy(code)
+            copy_with_clear_guard(code)
             self.lbl_meta.text = "Code copié dans le presse-papiers"
 
     def match_filter(self, query):
@@ -1129,8 +1129,17 @@ class VaultScreen(Screen):
         self.cards = []
         self._tick_event = None
         self.side_menu = SideMenu(self.on_menu_action)
+        self._last_activity = time.time()
+        self._auto_lock_minutes = 0
 
     def on_pre_enter(self, *args):
+        self._last_activity = time.time()
+        try:
+            self._auto_lock_minutes = int(
+                App.get_running_app().db.get_pref(
+                    "auto_lock_minutes", "0"))
+        except (TypeError, ValueError):
+            self._auto_lock_minutes = 0
         self.rebuild()
         if self._tick_event is None:
             self._tick_event = Clock.schedule_interval(self.tick, 0.1)
@@ -1140,9 +1149,17 @@ class VaultScreen(Screen):
             self._tick_event.cancel()
             self._tick_event = None
 
+    def on_touch_down(self, touch):
+        self._last_activity = time.time()
+        return super().on_touch_down(touch)
+
     def tick(self, dt):
         for card in self.cards:
             card.refresh()
+        if self._auto_lock_minutes > 0 and (
+                time.time() - self._last_activity
+                > self._auto_lock_minutes * 60):
+            self.lock_app(None)
         return True
 
     def rebuild(self):
@@ -1579,7 +1596,7 @@ class AccountDetailsScreen(Screen):
     def _copy_code(self, *_args):
         code = self.lbl_code.text.replace(" ", "")
         if code and code != "erreur":
-            Clipboard.copy(code)
+            copy_with_clear_guard(code)
 
     def _go_edit(self, *_args):
         self.manager.get_screen("account_edit").open_account(
@@ -3463,9 +3480,10 @@ def settings_row(icon_name, title, subtitle, on_release):
     glyph_label.width = dp(40)
     row.add_widget(glyph_label)
     column = BoxLayout(orientation="vertical", spacing=dp(2))
-    column.add_widget(create_label(title, 15, bold=True, halign="left"))
-    column.add_widget(create_label(subtitle, 12, color_key="GREY",
-                                   halign="left"))
+    t = create_label(title, 15, bold=True, halign="left")
+    d = create_label(subtitle, 12, color_key="GREY", halign="left")
+    column.add_widget(t)
+    column.add_widget(d)
     row.add_widget(column)
 
     content = AnchorLayout()
@@ -3475,6 +3493,8 @@ def settings_row(icon_name, title, subtitle, on_release):
     content.pos = btn.pos
     btn.bind(pos=content.setter("pos"), size=content.setter("size"))
     btn.bind(on_release=on_release)
+    btn.title_label = t
+    btn.subtitle_label = d
     return btn
 
 
@@ -3512,6 +3532,13 @@ class SettingsScreen(Screen):
             "Choisissez le thème, changement immédiat",
             lambda *_: setattr(self.manager, "current", "theme"))
         root.add_widget(self.row_theme)
+
+        root.add_widget(section_title("Sécurité"))
+        self.row_security = settings_row(
+            "shield-lock-outline", "Sécurité",
+            "Mot de passe, PIN, biométrie, verrouillage automatique",
+            lambda *_: setattr(self.manager, "current", "security"))
+        root.add_widget(self.row_security)
 
         root.add_widget(section_title("Informations"))
         self.row_algorithms = settings_row(
@@ -3675,6 +3702,194 @@ class AboutScreen(Screen):
         self.add_widget(scroll_root)
 
 
+def pref_flag(app, key):
+    """Lit un booléen de préférence (accepte 1/0, true/false, oui/non...)."""
+    value = app.db.get_pref(key, "0")
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def copy_with_clear_guard(code):
+    """Copie un code ; efface le presse-papiers après 30 s si l'option
+    d'effacement automatique est activée dans les paramètres."""
+    Clipboard.copy(code)
+    app = App.get_running_app()
+    if not pref_flag(app, "clear_clipboard"):
+        return
+
+    def clear(_dt):
+        if Clipboard.paste() == code:
+            Clipboard.copy("")
+
+    Clock.schedule_once(clear, 30)
+
+
+class SecurityScreen(Screen):
+    """Page 27 : paramètres de sécurité du coffre local."""
+
+    AUTO_LOCK_OPTIONS = [("0", "Jamais"), ("1", "1 minute"),
+                         ("5", "5 minutes"), ("15", "15 minutes")]
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(10))
+
+        root.add_widget(settings_header(self, "Sécurité", "settings"))
+
+        root.add_widget(section_title("Coffre local"))
+        self.row_password = settings_row(
+            "lock", "Modifier le mot de passe",
+            "Protéger l'accès au coffre",
+            lambda *_: setattr(self.manager, "current",
+                               "security_password"))
+        root.add_widget(self.row_password)
+        self.row_pin = settings_row(
+            "numeric", "Modifier le code PIN", "Déverrouillage rapide",
+            lambda *_: setattr(self.manager, "current", "security_pin"))
+        root.add_widget(self.row_pin)
+
+        root.add_widget(section_title("Accès et confidentialité"))
+        self.row_biometric = settings_row(
+            "fingerprint", "Biométrie", "",
+            lambda *_: self.toggle_biometric())
+        root.add_widget(self.row_biometric)
+        self.row_autolock = settings_row(
+            "timer", "Verrouillage automatique", "",
+            lambda *_: self.cycle_autolock())
+        root.add_widget(self.row_autolock)
+        self.row_clipboard = settings_row(
+            "content-copy", "Effacer le presse-papiers", "",
+            lambda *_: self.toggle_clipboard())
+        root.add_widget(self.row_clipboard)
+
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def on_pre_enter(self, *_):
+        app = App.get_running_app()
+        bio = pref_flag(app, "biometric")
+        self.row_biometric.subtitle_label.text = (
+            "Activée" if bio else "Désactivée")
+        minutes = app.db.get_pref("auto_lock_minutes", "0")
+        labels = dict(self.AUTO_LOCK_OPTIONS)
+        label = labels.get(minutes, "Jamais")
+        self.row_autolock.subtitle_label.text = (
+            f"{label} · touchez pour changer")
+        clip = pref_flag(app, "clear_clipboard")
+        self.row_clipboard.subtitle_label.text = (
+            "Activé · effacement après 30 s" if clip else "Désactivé")
+
+    def toggle_biometric(self):
+        app = App.get_running_app()
+        app.save_settings({"biometric": "0" if pref_flag(app, "biometric")
+                           else "1"})
+        self.on_pre_enter()
+
+    def cycle_autolock(self):
+        app = App.get_running_app()
+        keys = [key for key, _label in self.AUTO_LOCK_OPTIONS]
+        current = app.db.get_pref("auto_lock_minutes", "0")
+        index = keys.index(current) if current in keys else 0
+        following = keys[(index + 1) % len(keys)]
+        app.save_settings({"auto_lock_minutes": following})
+        self.on_pre_enter()
+
+    def toggle_clipboard(self):
+        app = App.get_running_app()
+        app.save_settings({"clear_clipboard": "0" if pref_flag(
+            app, "clear_clipboard") else "1"})
+        self.on_pre_enter()
+
+
+class SecurityPasswordScreen(Screen):
+    """Modification du mot de passe du coffre (AuthLock)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(12))
+
+        root.add_widget(settings_header(self, "Mot de passe du coffre",
+                                        "security"))
+        self.field_current = create_password_field("Mot de passe actuel")
+        self.field_new = create_password_field("Nouveau mot de passe")
+        self.field_confirm = create_password_field("Confirmer le nouveau mot de passe")
+        root.add_widget(self.field_current["row"])
+        root.add_widget(self.field_new["row"])
+        root.add_widget(self.field_confirm["row"])
+        self.status = create_status()
+        root.add_widget(self.status)
+        btn = create_button("Enregistrer le mot de passe", accent=True,
+                            icon="content-save")
+        btn.bind(on_release=self.on_submit)
+        root.add_widget(btn)
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def on_submit(self, instance):
+        current = self.field_current["input"].text
+        new = self.field_new["input"].text
+        confirm = self.field_confirm["input"].text
+        if new != confirm:
+            self.status.text = (
+                "Les nouveaux mots de passe ne correspondent pas.")
+            self.status.color = STATUS_ERROR
+            return
+        ok, message = App.get_running_app().db.change_password(current, new)
+        self.status.text = message
+        self.status.color = STATUS_OK if ok else STATUS_ERROR
+        if ok:
+            Clock.schedule_once(
+                lambda *_: setattr(App.get_running_app().sm, "current",
+                                   "security"), 1.2)
+
+
+class SecurityPinScreen(Screen):
+    """Modification du code PIN (4 ou 6 chiffres), stocké haché."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(12))
+
+        root.add_widget(settings_header(self, "Code PIN", "security"))
+        self.field_current = create_password_field("PIN actuel")
+        self.field_new = create_password_field("Nouveau PIN (4 ou 6 chiffres)")
+        self.field_confirm = create_password_field("Confirmer le nouveau PIN")
+        root.add_widget(self.field_current["row"])
+        root.add_widget(self.field_new["row"])
+        root.add_widget(self.field_confirm["row"])
+        self.status = create_status()
+        root.add_widget(self.status)
+        btn = create_button("Enregistrer le PIN", accent=True,
+                            icon="content-save")
+        btn.bind(on_release=self.on_submit)
+        root.add_widget(btn)
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+    def on_submit(self, instance):
+        db = App.get_running_app().db
+        current = self.field_current["input"].text
+        new = self.field_new["input"].text
+        confirm = self.field_confirm["input"].text
+        if db.has_security("pin") and not db.check_security("pin", current):
+            self.status.text = "PIN actuel incorrect."
+            self.status.color = STATUS_ERROR
+            return
+        if len(new) not in (4, 6) or not new.isdigit():
+            self.status.text = "Le PIN doit contenir 4 ou 6 chiffres."
+            self.status.color = STATUS_ERROR
+            return
+        if new != confirm:
+            self.status.text = "Les PIN ne correspondent pas."
+            self.status.color = STATUS_ERROR
+            return
+        db.set_security("pin", new)
+        self.status.text = "PIN modifié avec succès."
+        self.status.color = STATUS_OK
+        Clock.schedule_once(
+            lambda *_: setattr(App.get_running_app().sm, "current",
+                                   "security"), 1.2)
+
+
 # ----------------------------------------------------------------------
 # Application
 # ----------------------------------------------------------------------
@@ -3716,6 +3931,10 @@ class LARACRYPTApp(App):
         self.sm.add_widget(SettingsScreen(name="settings"))
         self.sm.add_widget(ThemeScreen(name="theme"))
         self.sm.add_widget(AboutScreen(name="about"))
+        self.sm.add_widget(SecurityScreen(name="security"))
+        self.sm.add_widget(SecurityPasswordScreen(
+            name="security_password"))
+        self.sm.add_widget(SecurityPinScreen(name="security_pin"))
         self.sm.current = "welcome"
 
         return self.sm
@@ -3792,6 +4011,10 @@ class LARACRYPTApp(App):
         self.sm.add_widget(SettingsScreen(name="settings"))
         self.sm.add_widget(ThemeScreen(name="theme"))
         self.sm.add_widget(AboutScreen(name="about"))
+        self.sm.add_widget(SecurityScreen(name="security"))
+        self.sm.add_widget(SecurityPasswordScreen(
+            name="security_password"))
+        self.sm.add_widget(SecurityPinScreen(name="security_pin"))
         self.sm.current = current if self.sm.has_screen(current) else "welcome"
 
     # --- Threads ---------------------------------------------------------

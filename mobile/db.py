@@ -158,6 +158,25 @@ class AppDatabase:
             (key, value))
         self._conn.commit()
 
+    def change_password(self, old_password: str, new_password: str):
+        """Change le mot de passe du profil local unique (AuthLock)."""
+        row = self._conn.execute("SELECT * FROM users").fetchone()
+        if row is None:
+            return False, "Aucun compte local."
+        expected = row["password_hash"]
+        given = _hash_password(old_password or "", row["salt"])
+        if not secrets.compare_digest(expected, given):
+            return False, "Mot de passe actuel incorrect."
+        if len(new_password or "") < 4:
+            return False, ("Le nouveau mot de passe doit contenir "
+                           "au moins 4 caractères.")
+        salt = secrets.token_hex(16)
+        self._conn.execute(
+            "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?",
+            (_hash_password(new_password, salt), salt, row["id"]))
+        self._conn.commit()
+        return True, "Mot de passe modifié avec succès."
+
     # ------------------------------------------------------------------
     # Données de sécurité locales (PIN), toujours hachées
     # ------------------------------------------------------------------
