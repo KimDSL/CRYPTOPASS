@@ -2476,17 +2476,18 @@ class TransferScreen(Screen):
 
         root.add_widget(create_option_card(
             "share-variant", "Exporter des comptes",
-            "Générer des QR codes pour transférer vos comptes vers un "
-            "autre appareil.", self._go_export))
+            "Générer des QR codes chiffrés pour transférer vos comptes "
+            "vers un autre appareil.", self._go_export))
         root.add_widget(create_option_card(
             "download", "Importer des comptes",
             "Scanner les QR codes d'un ancien appareil pour récupérer "
             "vos comptes.", self._go_import))
 
         root.add_widget(create_label(
-            "Le transfert fonctionne sans Internet et sans mot de "
-            "passe : les QR codes seuls suffisent. L'autre téléphone "
-            "doit avoir LARACRYPT et scanner les QR codes.",
+            "Le transfert fonctionne sans Internet : les QR codes "
+            "chiffrés suffisent. Le mot de passe ou le code PIN de "
+            "l'ancien coffre déchiffre le transfert sur le nouveau "
+            "téléphone.",
             13, color_key="GREY", halign="left"))
         root.add_widget(Label(size_hint=(1, 1)))
         self.add_widget(root)
@@ -2706,6 +2707,9 @@ class TransferIdentityScreen(Screen):
             "Confirme ton mot de passe du coffre ou ton code PIN pour "
             "autoriser l'export des comptes.", 14, color_key="GREY",
             halign="left"))
+        root.add_widget(create_label(
+            "Ce secret servira aussi à déchiffrer le transfert sur "
+            "l'autre téléphone.", 13, color_key="GREY", halign="left"))
 
         self.pwd_field = create_password_field(
             "Mot de passe du coffre ou code PIN")
@@ -2748,7 +2752,7 @@ class TransferIdentityScreen(Screen):
         self.status.color = theme_colors()["GREY"]
         App.get_running_app().run_async(
             qr_transfer.create_transfer, self._on_transfer_created,
-            self._accounts, None)
+            self._accounts, value)
 
     def _on_transfer_created(self, task):
         self.btn_confirm.disabled = False
@@ -2859,7 +2863,7 @@ class TransferShowScreen(Screen):
 
 
 class TransferImportScreen(Screen):
-    """Import d'un transfert : scan direct des QR, sans mot de passe."""
+    """Import d'un transfert : scan direct des QR puis dechiffrement."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -2900,6 +2904,21 @@ class TransferImportScreen(Screen):
         btns.add_widget(btn_gallery)
         root.add_widget(btns)
 
+        self.pwd_field = create_password_field(
+            "Mot de passe ou code PIN de l'ancien coffre")
+        self.pwd_field["row"].height = 0
+        root.add_widget(self.pwd_field["row"])
+
+        self.btn_decrypt = create_button("Déchiffrer le transfert",
+                                         accent=True,
+                                         icon="lock-open-variant")
+        self.btn_decrypt.height = 0
+        self.btn_decrypt.size_hint_y = None
+        self.btn_decrypt.bind(on_release=self.on_decrypt)
+        self.btn_decrypt.disabled = True
+        self.btn_decrypt.opacity = 0
+        root.add_widget(self.btn_decrypt)
+
         self.status = create_status()
         root.add_widget(self.status)
         root.add_widget(Label(size_hint=(1, 1)))
@@ -2917,6 +2936,11 @@ class TransferImportScreen(Screen):
         self.collected = {}
         self._auto_scan = True
         self.status.text = ""
+        self.pwd_field["input"].text = ""
+        self.pwd_field["row"].height = 0
+        self.btn_decrypt.height = 0
+        self.btn_decrypt.disabled = True
+        self.btn_decrypt.opacity = 0
         self.lbl_progress.text = i18n.tr(
             "Scannez les QR codes de transfert présentés par l'ancien "
             "téléphone.")
@@ -2964,26 +2988,39 @@ class TransferImportScreen(Screen):
             Clock.schedule_once(lambda *_: self._go_scan(), 0.6)
         else:
             self.lbl_progress.text = i18n.tr(
-                "Tous les fragments sont reçus. Finalisation de l'import.")
+                "Tous les fragments sont reçus. Saisis le mot de passe ou "
+                "le code PIN pour déchiffrer.")
             self.lbl_progress.color = STATUS_OK
-            Clock.schedule_once(self._finalize, 0.2)
+            self.pwd_field["row"].height = dp(52)
+            self.btn_decrypt.opacity = 1
+            self.btn_decrypt.disabled = False
+            self.btn_decrypt.height = dp(52)
 
-    def _finalize(self, *_args):
-        self.status.text = i18n.tr("Réassemblage du transfert…")
+    def on_decrypt(self, *_args):
+        password = self.pwd_field["input"].text
+        if not password:
+            self.status.text = i18n.tr(
+                "Le mot de passe ou code PIN est requis.")
+            self.status.color = STATUS_ERROR
+            return
+        self.btn_decrypt.disabled = True
+        self.status.text = i18n.tr("Déchiffrement du transfert…")
         self.status.color = theme_colors()["GREY"]
 
-        def worker(fragments):
+        def worker(fragments, pwd):
             blob = qr_transfer.assemble_fragments(fragments)
-            return qr_transfer.decrypt_transfer(blob, None)
+            return qr_transfer.decrypt_transfer(blob, pwd)
 
         App.get_running_app().run_async(
-            worker, self._on_decrypted, list(self.collected.values()))
+            worker, self._on_decrypted, list(self.collected.values()),
+            password)
 
     def _on_decrypted(self, task):
         if task.error is not None:
+            self.btn_decrypt.disabled = False
             self.status.text = friendly_error(
-                "Le transfert est incomplet ou corrompu.", task.error,
-                "import_transfert")
+                "Déchiffrement impossible : mot de passe incorrect ou "
+                "données corrompues.", task.error, "dechiffrement_transfert")
             self.status.color = STATUS_ERROR
             return
         payload = task.result

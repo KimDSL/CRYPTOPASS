@@ -364,6 +364,13 @@ EN = {
     "Créer le profil": "Create the profile",
     "Aucun profil sélectionné": "No profile selected",
     "Créez un profil local : e-mail, nom d'utilisateur et mot de passe.": "Create a local profile: email, username and password.",
+    # Complement 6 : transfert chiffre avec le secret du coffre.
+    "Générer des QR codes chiffrés pour transférer vos comptes vers un autre appareil.": "Generate encrypted QR codes to transfer your accounts to another device.",
+    "Le transfert fonctionne sans Internet : les QR codes chiffrés suffisent. Le mot de passe ou le code PIN de l'ancien coffre déchiffre le transfert sur le nouveau téléphone.": "Transfer works without Internet: the encrypted QR codes are enough. The source vault password or PIN code decrypts the transfer on the new phone.",
+    "Ce secret servira aussi à déchiffrer le transfert sur l'autre téléphone.": "This secret will also be used to decrypt the transfer on the other phone.",
+    "Mot de passe ou code PIN de l'ancien coffre": "Source vault password or PIN code",
+    "Tous les fragments sont reçus. Saisis le mot de passe ou le code PIN pour déchiffrer.": "All fragments received. Enter the source password or PIN code to decrypt.",
+    "Le mot de passe ou code PIN est requis.": "The password or PIN code is required.",
     # Complement 5 : clé utilisateur et transfert simplifié.
     "Nom de code": "Code name",
     "Ex : Google, GitHub, Banque": "E.g. Google, GitHub, Bank",
