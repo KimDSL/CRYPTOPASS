@@ -51,6 +51,7 @@ from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from mobile.db import AppDatabase
 from mobile import otp_engine
 from mobile import verifier as otp_verifier
+from mobile import backup as backup_lib
 from mobile import qr_bridge
 from mobile import transfer as qr_transfer
 from mobile import benchmark
@@ -3540,6 +3541,13 @@ class SettingsScreen(Screen):
             lambda *_: setattr(self.manager, "current", "security"))
         root.add_widget(self.row_security)
 
+        root.add_widget(section_title("Comptes"))
+        self.row_backup = settings_row(
+            "backup-restore", "Sauvegarde et restauration",
+            "Fichier local chiffré par mot de passe",
+            lambda *_: setattr(self.manager, "current", "backup"))
+        root.add_widget(self.row_backup)
+
         root.add_widget(section_title("Informations"))
         self.row_algorithms = settings_row(
             "speedometer", "Comparer les algorithmes",
@@ -3890,6 +3898,244 @@ class SecurityPinScreen(Screen):
                                    "security"), 1.2)
 
 
+class BackupScreen(Screen):
+    """Page 28 : sauvegarde et restauration locales chiffrées."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(10))
+
+        root.add_widget(settings_header(self, "Sauvegarde locale", "settings"))
+        self.row_create = settings_row(
+            "content-save", "Créer une sauvegarde",
+            "Exportez vos comptes dans un fichier chiffré",
+            lambda *_: setattr(self.manager, "current", "backup_create"))
+        root.add_widget(self.row_create)
+        self.row_restore = settings_row(
+            "backup-restore", "Restaurer une sauvegarde",
+            "Récupérez vos comptes depuis un fichier existant",
+            lambda *_: setattr(self.manager, "current", "backup_restore"))
+        root.add_widget(self.row_restore)
+        root.add_widget(create_label(
+            "La sauvegarde chiffre vos comptes et vos préférences avec "
+            "votre mot de passe. Elle ne contient pas le mot de passe du "
+            "coffre : chaque téléphone garde le sien.", 13,
+            color_key="GREY", halign="left"))
+        root.add_widget(Label(size_hint=(1, 1)))
+        self.add_widget(root)
+
+
+class BackupCreateScreen(Screen):
+    """Page 28 : création d'une sauvegarde locale chiffrée."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        scroll_root = ScrollView()
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(10),
+                         size_hint_y=None)
+        root.bind(minimum_height=root.setter("height"))
+
+        root.add_widget(settings_header(self, "Créer une sauvegarde",
+                                        "backup"))
+        root.add_widget(create_label(
+            "Le fichier contiendra vos comptes et vos préférences, "
+            "chiffrés avec votre mot de passe. Le mot de passe du coffre "
+            "n'est pas inclus.", 13, color_key="GREY", halign="left"))
+        self.field_password = create_password_field(
+            "Mot de passe de sauvegarde")
+        self.field_confirm = create_password_field(
+            "Confirmer le mot de passe")
+        root.add_widget(self.field_password["row"])
+        root.add_widget(self.field_confirm["row"])
+        root.add_widget(create_label("Emplacement du fichier :", 13,
+                                     color_key="GREY", halign="left"))
+        self.field_path = create_input(self._default_path(), height=46)
+        root.add_widget(self.field_path)
+        self.status = create_status()
+        root.add_widget(self.status)
+        btn = create_button("Chiffrer et enregistrer", accent=True,
+                            icon="content-save")
+        btn.bind(on_release=self.on_submit)
+        root.add_widget(btn)
+        scroll_root.add_widget(root)
+        self.add_widget(scroll_root)
+
+    @staticmethod
+    def _default_path():
+        app = App.get_running_app()
+        folder = os.path.join(app.user_data_dir, "backups")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        return os.path.join(folder, f"laracrypt-{stamp}.larabackup")
+
+    def on_submit(self, instance):
+        password = self.field_password["input"].text
+        confirm = self.field_confirm["input"].text
+        if len(password) < 4:
+            self.status.text = (
+                "Le mot de passe doit contenir au moins 4 caractères.")
+            self.status.color = STATUS_ERROR
+            return
+        if password != confirm:
+            self.status.text = "Les mots de passe ne correspondent pas."
+            self.status.color = STATUS_ERROR
+            return
+        path = self.field_path.text.strip()
+        if not path:
+            self.status.text = "Choisissez un emplacement pour le fichier."
+            self.status.color = STATUS_ERROR
+            return
+        db = App.get_running_app().db
+        accounts = [
+            {"service": a["service"], "identifiant": a["identifiant"],
+             "algo": a["algo"], "keys": a["keys"],
+             "created_at": a.get("created_at")}
+            for a in db.list_accounts()
+        ]
+        try:
+            blob = backup_lib.create_backup(accounts, db.list_prefs(),
+                                            password)
+            folder = os.path.dirname(path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            backup_lib.write_backup(path, blob)
+        except (ValueError, OSError) as error:
+            self.status.text = str(error)
+            self.status.color = STATUS_ERROR
+            return
+        self.status.text = "Sauvegarde chiffrée enregistrée : " + path
+        self.status.color = STATUS_OK
+        self.field_password["input"].text = ""
+        self.field_confirm["input"].text = ""
+
+
+class BackupRestoreScreen(Screen):
+    """Page 28 : restauration d'une sauvegarde chiffrée."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._payload = None
+        self._plan = None
+
+        scroll_root = ScrollView()
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(10),
+                         size_hint_y=None)
+        root.bind(minimum_height=root.setter("height"))
+
+        root.add_widget(settings_header(self, "Restaurer une sauvegarde",
+                                        "backup"))
+        root.add_widget(create_label("Fichier de sauvegarde :", 13,
+                                     color_key="GREY", halign="left"))
+        self.field_path = create_input(
+            "Chemin du fichier .larabackup", height=46)
+        root.add_widget(self.field_path)
+        btn_browse = create_button("Parcourir les fichiers", icon="download")
+        btn_browse.bind(on_release=self.open_filechooser)
+        root.add_widget(btn_browse)
+        self.field_password = create_password_field(
+            "Mot de passe de sauvegarde")
+        root.add_widget(self.field_password["row"])
+        btn_verify = create_button("Déchiffrer et vérifier", accent=True,
+                                   icon="shield-check")
+        btn_verify.bind(on_release=self.on_verify)
+        root.add_widget(btn_verify)
+        self.status = create_status()
+        root.add_widget(self.status)
+        self.preview_box = BoxLayout(orientation="vertical",
+                                     size_hint_y=None, spacing=dp(6))
+        self.preview_box.bind(
+            minimum_height=self.preview_box.setter("height"))
+        root.add_widget(self.preview_box)
+        self.btn_import = create_button("Importer les comptes", accent=True,
+                                        icon="download")
+        self.btn_import.disabled = True
+        self.btn_import.bind(on_release=self.on_import)
+        root.add_widget(self.btn_import)
+        scroll_root.add_widget(root)
+        self.add_widget(scroll_root)
+
+    def open_filechooser(self, instance):
+        chooser = FileChooserIconView(filters=["*.larabackup", "*.json"],
+                                      path=os.path.expanduser("~"))
+        layout = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(8))
+        layout.add_widget(chooser)
+        btns = BoxLayout(size_hint=(1, None), height=dp(46), spacing=dp(8))
+        btn_cancel = create_button("Annuler", icon="close")
+        btn_pick = create_button("Choisir ce fichier", accent=True,
+                                 icon="check")
+        btns.add_widget(btn_cancel)
+        btns.add_widget(btn_pick)
+        layout.add_widget(btns)
+        popup = Popup(title="Choisir une sauvegarde", content=layout,
+                      size_hint=(0.9, 0.85))
+        btn_cancel.bind(on_release=popup.dismiss)
+        btn_pick.bind(on_release=lambda *_: self._pick_file(chooser, popup))
+        popup.open()
+
+    def _pick_file(self, chooser, popup):
+        selection = chooser.selection
+        popup.dismiss()
+        if selection:
+            self.field_path.text = selection[0]
+
+    def on_verify(self, instance):
+        self._payload = None
+        self._plan = None
+        self.btn_import.disabled = True
+        self.preview_box.clear_widgets()
+        path = self.field_path.text.strip()
+        password = self.field_password["input"].text
+        try:
+            blob = backup_lib.read_backup(path)
+            payload = backup_lib.open_backup(blob, password)
+        except ValueError as error:
+            self.status.text = str(error)
+            self.status.color = STATUS_ERROR
+            return
+        self._payload = payload
+        to_import, duplicates = backup_lib.plan_restore(
+            App.get_running_app().db, payload["accounts"])
+        self._plan = (to_import, duplicates)
+        self.preview_box.add_widget(create_label(
+            f"{len(payload['accounts'])} compte(s) dans la sauvegarde : "
+            f"{len(to_import)} à importer, "
+            f"{len(duplicates)} doublon(s) ignoré(s).", 14, halign="left"))
+        for account in to_import:
+            self.preview_box.add_widget(create_label(
+                f"• {account['service']} "
+                f"({account.get('identifiant') or '-'}) · "
+                f"{ALGO_LABELS.get(account['algo'], account['algo'])}",
+                13, color_key="GREY", halign="left"))
+        self.status.text = "Sauvegarde vérifiée et authentique."
+        self.status.color = STATUS_OK
+        self.btn_import.disabled = False
+
+    def on_import(self, instance):
+        if self._payload is None or self._plan is None:
+            return
+        to_import, duplicates = self._plan
+        db = App.get_running_app().db
+        imported = 0
+        for account in to_import:
+            account_id, _message = db.add_account(
+                account["service"], account.get("identifiant", ""),
+                account["algo"], account["keys"])
+            if account_id:
+                imported += 1
+        for key, value in self._payload["prefs"].items():
+            db.set_pref(key, str(value))
+        app = App.get_running_app()
+        app._load_settings()
+        app._apply_window_theme()
+        self.status.text = (f"{imported} compte(s) importé(s), "
+                            f"{len(duplicates)} doublon(s) ignoré(s).")
+        self.status.color = STATUS_OK
+        self._payload = None
+        self._plan = None
+        self.btn_import.disabled = True
+        self.preview_box.clear_widgets()
+        self.field_password["input"].text = ""
+
+
 # ----------------------------------------------------------------------
 # Application
 # ----------------------------------------------------------------------
@@ -3935,6 +4181,9 @@ class LARACRYPTApp(App):
         self.sm.add_widget(SecurityPasswordScreen(
             name="security_password"))
         self.sm.add_widget(SecurityPinScreen(name="security_pin"))
+        self.sm.add_widget(BackupScreen(name="backup"))
+        self.sm.add_widget(BackupCreateScreen(name="backup_create"))
+        self.sm.add_widget(BackupRestoreScreen(name="backup_restore"))
         self.sm.current = "welcome"
 
         return self.sm
@@ -4015,6 +4264,9 @@ class LARACRYPTApp(App):
         self.sm.add_widget(SecurityPasswordScreen(
             name="security_password"))
         self.sm.add_widget(SecurityPinScreen(name="security_pin"))
+        self.sm.add_widget(BackupScreen(name="backup"))
+        self.sm.add_widget(BackupCreateScreen(name="backup_create"))
+        self.sm.add_widget(BackupRestoreScreen(name="backup_restore"))
         self.sm.current = current if self.sm.has_screen(current) else "welcome"
 
     # --- Threads ---------------------------------------------------------

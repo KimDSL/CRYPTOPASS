@@ -42,7 +42,7 @@ version = 1.0
 
 # (list) Application requirements
 # comma separated e.g. requirements = sqlite3,kivy
-requirements = python3,kivy,qrcode,pypng
+requirements = python3,kivy,qrcode,pypng,cryptography
 
 # (str) Source locale de python-for-android (évite le clone Git,
 # bloqué dans cet environnement ; archive master téléchargée via curl)

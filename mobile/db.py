@@ -158,6 +158,11 @@ class AppDatabase:
             (key, value))
         self._conn.commit()
 
+    def list_prefs(self):
+        """Renvoie toutes les préférences {clé: valeur}."""
+        rows = self._conn.execute("SELECT key, value FROM prefs").fetchall()
+        return {row["key"]: row["value"] for row in rows}
+
     def change_password(self, old_password: str, new_password: str):
         """Change le mot de passe du profil local unique (AuthLock)."""
         row = self._conn.execute("SELECT * FROM users").fetchone()

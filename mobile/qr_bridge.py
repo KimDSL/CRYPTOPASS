@@ -103,14 +103,16 @@ def encrypt_payload(payload: dict, password: str, kind: str = "share-enc") -> di
 
 
 def decrypt_payload(blob: dict, password: str,
-                    kinds=("share-enc",)) -> dict:
+                    kinds=("share-enc",), label=None) -> dict:
     """Dechiffre un partage ou un transfert. ValueError si probleme."""
     import base64
     from hashlib import pbkdf2_hmac
 
     from cryptography.fernet import Fernet, InvalidToken
 
-    label = ("transfert" if kinds == ("transfer-enc",) else "partage")
+    if label is None:
+        label = ("transfert" if kinds == ("transfer-enc",)
+                 else "partage")
     if not isinstance(blob, dict) or blob.get("type") not in kinds:
         raise ValueError(
             "Ce QR code n'est pas un " + label
@@ -134,9 +136,9 @@ def decrypt_payload(blob: dict, password: str,
         raise ValueError("Contenu du partage illisible.") from error
     if not isinstance(payload, dict):
         raise ValueError("Contenu du partage illisible.")
-    if payload.get("type") == "transfer":
+    if payload.get("type") in ("transfer", "backup"):
         # Les comptes et leurs algorithmes sont valides par
-        # transfer.decrypt_transfer.
+        # transfer.decrypt_transfer et backup.open_backup.
         return payload
     if payload.get("algo") not in ("RSA", "ELGAMAL", "KNAPSACK"):
         raise ValueError("Algorithme inconnu dans le partage.")
