@@ -1,7 +1,15 @@
-"""Utilitaires Android : galerie via MediaStore et permissions."""
+"""Utilitaires Android : sélection d’une image via le système.
+
+ACTION_OPEN_DOCUMENT ouvre le sélecteur Android sans permission de
+stockage. L’URI retournée est lue via ContentResolver.
+"""
+
+import os
 
 from kivy.logger import Logger
 from kivy.utils import platform
+
+REQUEST_CODE = 4242
 
 
 def is_android():
@@ -14,90 +22,82 @@ def _activity():
     return PythonActivity.mActivity
 
 
-def gallery_permission():
-    from android.permissions import Permission
-    from jnius import autoclass
-    try:
-        sdk = autoclass("android.os.Build$VERSION").SDK_INT
-    except Exception:
-        sdk = 0
-    if sdk >= 33:
-        return Permission.READ_MEDIA_IMAGES
-    return Permission.READ_EXTERNAL_STORAGE
-
-
-def list_images(limit=50):
-    """Retourne [(uri, nom)] des images récentes via MediaStore."""
-    from jnius import autoclass
-    Uri = autoclass("android.net.Uri")
-    resolver = _activity().getContentResolver()
-    uri = Uri.parse("content://media/external/images/media")
-    cursor = resolver.query(uri, None, None, None, "date_added DESC")
-    images = []
-    try:
-        if cursor is None:
-            return images
-        id_index = cursor.getColumnIndex("_id")
-        name_index = cursor.getColumnIndex("_display_name")
-        count = 0
-        while cursor.moveToNext() and count < limit:
-            image_id = cursor.getLong(id_index)
-            name = cursor.getString(name_index)
-            image_uri = ("content://media/external/images/media/"
-                         + str(image_id))
-            images.append((image_uri, name or image_uri))
-            count += 1
-    finally:
-        if cursor is not None:
-            cursor.close()
-    return images
-
-
 def read_image(uri):
-    """Lit les octets d'une image content:// via ContentResolver."""
-    import os
+    """Lit les octets d’une image content:// via ContentResolver."""
     from jnius import autoclass
     Uri = autoclass("android.net.Uri")
     pfd = _activity().getContentResolver().openFileDescriptor(
         Uri.parse(uri), "r")
-    fd = os.dup(pfd.getFd())
-    pfd.close()
+    if pfd is None:
+        raise OSError("Impossible d’ouvrir l’image sélectionnée.")
+    try:
+        fd = os.dup(pfd.getFd())
+    finally:
+        pfd.close()
     with os.fdopen(fd, "rb") as handle:
         return handle.read()
 
 
-def open_gallery(callback):
-    """Demande la permission puis appelle callback(images, error) sur l'UI."""
+def pick_image(callback):
+    """Ouvre le sélecteur Android ; callback(octets, error) sur l’UI."""
     if not is_android():
-        callback([], None)
+        callback(None, None)
         return
 
     from kivy.clock import mainthread
 
     @mainthread
-    def dispatch(images, error):
-        callback(images, error)
+    def dispatch(data, error):
+        callback(data, error)
 
     try:
-        from android.permissions import check_permission, request_permissions
-        permission = gallery_permission()
-        if check_permission(permission):
-            dispatch(list_images(), None)
-            return
+        from android import activity
+        from jnius import autoclass
 
-        def on_result(permissions, grants):
-            if grants and all(grants):
+        Intent = autoclass("android.content.Intent")
+        Activity = autoclass("android.app.Activity")
+
+        def on_activity_result(request_code, result_code, data):
+            if request_code != REQUEST_CODE:
+                return
+
+            @mainthread
+            def handle_result():
                 try:
-                    images = list_images()
+                    activity.unbind(on_activity_result=on_activity_result)
+                    if result_code != Activity.RESULT_OK or data is None:
+                        callback(None, None)
+                        return
+                    uri = data.getData()
+                    if uri is None:
+                        callback(
+                            None,
+                            ValueError("Aucune image retournée par Android."))
+                        return
+                    callback(read_image(uri.toString()), None)
                 except Exception as error:
-                    Logger.exception("Liste galerie: %s", error)
-                    dispatch([], error)
-                else:
-                    dispatch(images, None)
-            else:
-                dispatch([], PermissionError("Permission galerie refusée"))
+                    Logger.exception("Lecture de l’image: %s", error)
+                    callback(None, error)
 
-        request_permissions([permission], on_result)
+            handle_result()
+
+        @mainthread
+        def launch():
+            try:
+                activity.bind(on_activity_result=on_activity_result)
+                intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+                intent.setType("image/*")
+                _activity().startActivityForResult(intent, REQUEST_CODE)
+            except Exception as error:
+                try:
+                    activity.unbind(on_activity_result=on_activity_result)
+                except Exception:
+                    pass
+                Logger.exception("Ouverture du sélecteur: %s", error)
+                dispatch(None, error)
+
+        launch()
     except Exception as error:
-        Logger.exception("Ouverture galerie: %s", error)
-        dispatch([], error)
+        Logger.exception("Initialisation du sélecteur: %s", error)
+        dispatch(None, error)

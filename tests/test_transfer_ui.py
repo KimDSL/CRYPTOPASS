@@ -72,3 +72,23 @@ def test_scanner_gallery_mode_does_not_start_camera(monkeypatch):
     assert events[0] == "stopped"
     assert events[1] == ("scheduled", 0.3)
     assert screen.auto_import is False
+
+
+def test_android_import_stops_camera_before_picker(monkeypatch):
+    import kivy.utils
+    from mobile import android_utils
+
+    events = []
+    screen = SimpleNamespace(
+        _stop_camera=lambda: events.append("stopped"),
+    )
+    screen._on_gallery_bytes = lambda data, error=None: None
+    monkeypatch.setattr(kivy.utils, "platform", "android")
+    monkeypatch.setattr(
+        android_utils, "pick_image",
+        lambda callback: events.append("picker"),
+    )
+
+    main.ScannerScreen.open_filechooser(screen, None)
+
+    assert events == ["stopped", "picker"]

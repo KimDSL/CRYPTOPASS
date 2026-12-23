@@ -2233,8 +2233,9 @@ class ScannerScreen(Screen):
     def open_filechooser(self, instance):
         from kivy.utils import platform as kivy_platform
         if kivy_platform == "android":
+            self._stop_camera()
             from mobile import android_utils
-            android_utils.open_gallery(self._on_gallery_images)
+            android_utils.pick_image(self._on_gallery_bytes)
             return
         chooser = FileChooserIconView(filters=["*.png", "*.jpg", "*.jpeg"],
                                       path=os.path.expanduser("~"))
