@@ -1163,14 +1163,9 @@ class AccountCard(BoxLayout):
         return query in self.account["service"].lower()
 
     def refresh(self, force=False):
-        # Le compte à rebours reste visible et synchronisé sur l'horloge
-        # réelle dès le départ, même si la génération du code échoue.
-        remaining = (otp_engine.WINDOW_SECONDS
-                     - (time.time() % otp_engine.WINDOW_SECONDS))
-        self.bar.set_fraction(remaining / otp_engine.WINDOW_SECONDS)
-        self.lbl_countdown.text = f"{remaining:.1f} s"
-
+        """Synchronise code, chrono et jauge sur la période de 30 s."""
         t = otp_engine.time_counter()
+        new_period = (not force) and t != self.last_counter
         if force or t != self.last_counter:
             self.last_counter = t
             try:
@@ -1178,11 +1173,18 @@ class AccountCard(BoxLayout):
                                                  self.account["keys"], t)
             except Exception:
                 self.lbl_code.text = i18n.tr("erreur")
-                return
+            else:
+                code = result["otp"]
+                self.lbl_code.text = f"{code[:3]} {code[3:]}"
+                self.elapsed_ms = result["elapsed_ms"]
 
-            code = result["otp"]
-            self.lbl_code.text = f"{code[:3]} {code[3:]}"
-            self.elapsed_ms = result["elapsed_ms"]
+        remaining = (otp_engine.WINDOW_SECONDS
+                     - (time.time() % otp_engine.WINDOW_SECONDS))
+        if new_period:
+            # Nouveau code : chrono et jauge démarrent ensemble à 30 s.
+            remaining = float(otp_engine.WINDOW_SECONDS)
+        self.bar.set_fraction(remaining / otp_engine.WINDOW_SECONDS)
+        self.lbl_countdown.text = f"{remaining:.1f} s"
 
         algo_label = ALGO_LABELS.get(self.account["algo"],
                                      self.account["algo"])
@@ -1190,6 +1192,7 @@ class AccountCard(BoxLayout):
         if getattr(self, "elapsed_ms", None) is not None:
             meta += f" · {self.elapsed_ms:.2f} ms"
         self.lbl_meta.text = meta
+
 
 
 def avatar_circle(text, size_dp=40):
@@ -2163,6 +2166,55 @@ class ScannerScreen(Screen):
         self.status.text = ""
         self._try_start_camera()
 
+    def _on_gallery_images(self, images, error):
+        if error is not None:
+            self.status.text = (
+                i18n.tr("Échec de lecture de la galerie.")
+                + f" ({type(error).__name__}: {error})")
+            self.status.color = STATUS_ERROR
+            return
+        if not images:
+            self.status.text = i18n.tr(
+                "Aucune image trouvée dans la galerie.")
+            self.status.color = STATUS_ERROR
+            return
+        self._show_gallery_popup(images)
+
+    def _show_gallery_popup(self, images):
+        content = BoxLayout(orientation="vertical", spacing=dp(8),
+                            padding=dp(8))
+        scroll = ScrollView()
+        list_box = BoxLayout(orientation="vertical", spacing=dp(6),
+                             size_hint_y=None)
+        list_box.bind(minimum_height=list_box.setter("height"))
+        scroll.add_widget(list_box)
+        content.add_widget(scroll)
+        popup = Popup(title=i18n.tr("Choisir une image QR"), content=content,
+                      size_hint=(0.9, 0.85))
+        for uri, name in images:
+            button = create_button(name, height=dp(48), font_size=14,
+                                   icon="image")
+            button.bind(
+                on_release=lambda *_b, u=uri: self._on_gallery_uri(u, popup))
+            list_box.add_widget(button)
+        btn_cancel = create_button("Annuler", icon="close")
+        btn_cancel.bind(on_release=popup.dismiss)
+        content.add_widget(btn_cancel)
+        popup.open()
+
+    def _on_gallery_uri(self, uri, popup):
+        popup.dismiss()
+        from mobile import android_utils
+        try:
+            data = android_utils.read_image(uri)
+        except Exception as error:
+            self.status.text = (
+                i18n.tr("Échec de lecture de l'image.")
+                + f" ({type(error).__name__}: {error})")
+            self.status.color = STATUS_ERROR
+            return
+        self._on_gallery_bytes(data)
+
     def _on_gallery_bytes(self, data, error=None):
         if error is not None:
             self.status.text = (
@@ -2186,7 +2238,7 @@ class ScannerScreen(Screen):
         from kivy.utils import platform as kivy_platform
         if kivy_platform == "android":
             from mobile import android_utils
-            android_utils.pick_image(self._on_gallery_bytes)
+            android_utils.open_gallery(self._on_gallery_images)
             return
         chooser = FileChooserIconView(filters=["*.png", "*.jpg", "*.jpeg"],
                                       path=os.path.expanduser("~"))

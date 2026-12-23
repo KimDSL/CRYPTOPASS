@@ -1,6 +1,6 @@
 """Transfert hors ligne de comptes entre deux appareils, par QR codes.
 
-Le transfert est chiffre et authentifie (Fernet + PBKDF2-HMAC-SHA256).
+Le transfert est chiffre et authentifie (ChaCha20 + HMAC-SHA256 (PBKDF2)).
 La cle de chiffrement est derivee du mot de passe du coffre ou du code
 PIN de l'ancien telephone : il n'y a pas de mot de passe de transfert
 distinct, et aucun secret en clair dans les QR codes. Le nouveau
@@ -15,7 +15,7 @@ dans un QR code :
 Le reassemblage verifie l'identifiant du transfert, le nombre total,
 detecte les fragments manquants, ignore les doublons et refuse les
 transferts de differents identifiants melanges. L'integrite et
-l'authenticite sont garanties par le chiffrement Fernet.
+l'authenticite sont garanties par le chiffrement ChaCha20-HMAC-SHA256.
 
 Le transfert contient les cles et parametres necessaires a la
 regeneration des futurs codes, pas seulement les codes affiches.

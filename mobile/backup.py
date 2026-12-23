@@ -4,7 +4,7 @@ Format de fichier .larabackup (JSON) :
   {"v": 1, "type": "backup-enc", "kdf": "PBKDF2-HMAC-SHA256",
    "salt": "...", "token": "..."}
 
-Le contenu chiffré (Fernet authentifié + PBKDF2-HMAC-SHA256, via
+Le contenu chiffré (ChaCha20-HMAC-SHA256 authentifié + PBKDF2-HMAC-SHA256, via
 qr_bridge, comme les transferts) contient :
   {"v": 1, "type": "backup", "created": ..., "accounts": [...],
    "prefs": {...}}
@@ -64,7 +64,7 @@ def read_backup(path):
 
 def open_backup(blob, password):
     """Déchiffre et valide le contenu. ValueError si mot de passe faux
-    ou contenu altéré (intégrité et authenticité Fernet)."""
+    ou contenu altéré (intégrité et authenticité HMAC-SHA256)."""
     payload = qr_bridge.decrypt_payload(
         blob, password, kinds=(BACKUP_KIND,), label="sauvegarde")
     if payload.get("v") != BACKUP_VERSION or payload.get("type") != "backup":

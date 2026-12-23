@@ -364,6 +364,9 @@ EN = {
     "Créer le profil": "Create the profile",
     "Aucun profil sélectionné": "No profile selected",
     "Créez un profil local : e-mail, nom d'utilisateur et mot de passe.": "Create a local profile: email, username and password.",
+    # Complement 10 : galerie MediaStore.
+    "Échec de lecture de la galerie.": "Failed to read the gallery.",
+    "Aucune image trouvée dans la galerie.": "No image found in the gallery.",
     # Complement 9 : diagnostic galerie.
     "Échec de lecture de l'image.": "Failed to read the image.",
     # Complement 8 : scanner caméra et galerie Android.

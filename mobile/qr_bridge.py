@@ -86,81 +86,46 @@ def build_share_payload(account: dict) -> dict:
 KDF_ITERATIONS = 200_000
 
 
-def encrypt_payload(payload: dict, password: str, kind: str = "share-enc") -> dict:
-    """Chiffre un payload avec un mot de passe (Fernet + PBKDF2).
+def encrypt_payload(payload: dict, password: str,
+                    kind: str = "share-enc") -> dict:
+    """Chiffre et authentifie un payload (ChaCha20 + HMAC-SHA256).
 
-    Chiffrement authentifie : toute modification du QR code sera
-    detectee au dechiffrement. kind distingue les usages
-    ("share-enc" pour un partage, "transfer-enc" pour un transfert).
+    Implémentation pure Python pour fonctionner aussi sur Android sans
+    bibliothèque native cryptography.
     """
-    import base64
-    from hashlib import pbkdf2_hmac
-
-    from cryptography.fernet import Fernet
-
-    if not password:
-        raise ValueError("Le mot de passe de partage est requis.")
-    salt = os.urandom(16)
-    key = pbkdf2_hmac("sha256", password.encode("utf-8"), salt,
-                      KDF_ITERATIONS)
+    from mobile import pure_crypto
     data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    token = Fernet(base64.urlsafe_b64encode(key)).encrypt(data)
-    return {
-        "v": PAYLOAD_VERSION,
-        "type": kind,
-        "kdf": "PBKDF2-HMAC-SHA256",
-        "iterations": KDF_ITERATIONS,
-        "salt": salt.hex(),
-        "token": token.decode("ascii"),
-    }
+    blob = pure_crypto.encrypt_message(data, password)
+    blob["v"] = PAYLOAD_VERSION
+    blob["type"] = kind
+    return blob
 
 
 def decrypt_payload(blob: dict, password: str,
                     kinds=("share-enc",), label=None) -> dict:
-    """Dechiffre un partage ou un transfert. ValueError si probleme."""
-    import base64
-    from hashlib import pbkdf2_hmac
+    """Vérifie l'authenticité puis déchiffre un payload.
 
-    from cryptography.fernet import Fernet, InvalidToken
-
+    ValueError si le type, le mot de passe ou l'intégrité est incorrect.
+    """
     if label is None:
         label = ("transfert" if kinds == ("transfer-enc",)
                  else "partage")
     if not isinstance(blob, dict) or blob.get("type") not in kinds:
         raise ValueError(
             "Ce QR code n'est pas un " + label
-            + " LARACRYPT chiffre.")
+            + " LARACRYPT chiffré.")
+    from mobile import pure_crypto
     try:
-        salt = bytes.fromhex(blob["salt"])
-        iterations = int(blob.get("iterations", KDF_ITERATIONS))
-        token = blob["token"].encode("ascii")
-    except (KeyError, TypeError, ValueError) as error:
-        raise ValueError("QR code de partage invalide.") from error
-    key = pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
-    fernet = Fernet(base64.urlsafe_b64encode(key))
-    try:
-        data = fernet.decrypt(token)
-    except InvalidToken as error:
-        raise ValueError(
-            "Mot de passe de " + label + " incorrect.") from error
-    try:
+        data = pure_crypto.decrypt_message(blob, password)
         payload = json.loads(data.decode("utf-8"))
+    except ValueError:
+        raise
     except Exception as error:
-        raise ValueError("Contenu du partage illisible.") from error
+        raise ValueError("Contenu chiffré illisible.") from error
     if not isinstance(payload, dict):
-        raise ValueError("Contenu du partage illisible.")
-    if payload.get("type") in ("transfer", "backup"):
-        # Les comptes et leurs algorithmes sont valides par
-        # transfer.decrypt_transfer et backup.open_backup.
-        return payload
-    if payload.get("algo") not in ("RSA", "ELGAMAL", "KNAPSACK"):
-        raise ValueError("Algorithme inconnu dans le partage.")
+        raise ValueError("Contenu chiffré invalide.")
     return payload
 
-
-# ----------------------------------------------------------------------
-# Lecture
-# ----------------------------------------------------------------------
 
 def has_decoder() -> bool:
     """True si pyzbar est utilisable sur la plateforme courante."""
