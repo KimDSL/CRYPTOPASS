@@ -42,3 +42,28 @@ def test_partage_sans_cle_refuse():
     payload = qr_bridge.build_share_payload(ACCOUNT)
     with pytest.raises(ValueError):
         qr_bridge.encrypt_payload(payload, "")
+
+def test_partage_compresse_aller_retour():
+    payload = qr_bridge.build_share_payload(ACCOUNT)
+    blob = qr_bridge.encrypt_payload(
+        payload, ACCOUNT["identifiant"], compress=True)
+    assert blob["compression"] == "zlib"
+    assert qr_bridge.decrypt_payload(
+        blob, ACCOUNT["identifiant"]) == payload
+
+
+def test_qr_partage_rsa_2048(tmp_path):
+    from mobile.otp_engine import generate_keys
+
+    keys = generate_keys("RSA")
+    account = dict(ACCOUNT, keys=keys)
+    out = tmp_path / "rsa-2048.png"
+    qr_bridge.encode_share_png(account, str(out))
+    assert out.read_bytes().startswith(b"\x89PNG")
+
+    if not qr_bridge.has_decoder():
+        return
+    blob = qr_bridge.decode_image_bytes(out.read_bytes())
+    assert blob is not None
+    restored = qr_bridge.decrypt_payload(blob, account["identifiant"])
+    assert restored["keys"] == keys

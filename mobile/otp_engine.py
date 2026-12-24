@@ -179,7 +179,7 @@ def keys_from_secret(algo: str, secret: str) -> dict:
 def generate_keys(algo: str) -> dict:
     """Génère une paire de clés de simulation pour l'algorithme demandé."""
     if algo == "RSA":
-        keys = rsa_crypto.generate_keypair(bits=512)
+        keys = rsa_crypto.generate_keypair(bits=2048)
     elif algo == "ELGAMAL":
         keys = elgamal_crypto.generate_keypair_shared()
     elif algo == "KNAPSACK":

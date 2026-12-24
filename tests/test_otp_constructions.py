@@ -33,6 +33,7 @@ KEYS = {algo: generate_keys(algo) for algo in ALGOS}
 def test_generate_keys_valid():
     for algo in ALGOS:
         validate_keys(algo, KEYS[algo])
+    assert KEYS["RSA"]["n"].bit_length() == 2048
 
 
 # ----------------------------------------------------------------------

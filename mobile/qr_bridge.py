@@ -103,6 +103,15 @@ def encrypt_payload(payload: dict, password: str,
     return blob
 
 
+def encode_share_png(account: dict, out_path: str) -> str:
+    """Chiffre la configuration d’un compte et écrit un QR compact."""
+    secret = (account.get("identifiant") or "").strip()
+    if not secret:
+        raise ValueError("La clé secrète du compte est vide.")
+    payload = build_share_payload(account)
+    blob = encrypt_payload(payload, secret, compress=True)
+    return encode_payload_png(blob, out_path, high_capacity=True)
+
 def decrypt_payload(blob: dict, password: str,
                     kinds=("share-enc",), label=None) -> dict:
     """Vérifie l'authenticité puis déchiffre un payload.

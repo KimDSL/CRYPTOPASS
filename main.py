@@ -1396,6 +1396,11 @@ class VaultScreen(Screen):
                                      icon="plus")
         self.btn_add.bind(on_release=self.open_add_sheet)
         self.root_layout.add_widget(self.btn_add)
+
+        self.ad_slot = BoxLayout(size_hint=(1, None), height=dp(44))
+        self.ad_slot.add_widget(create_label(
+            "Publicité · Votre annonce ici", 12, color_key="GREY"))
+        self.root_layout.add_widget(self.ad_slot)
         self.add_widget(self.root_layout)
 
         self.cards = []
@@ -1749,6 +1754,7 @@ class AccountDetailsScreen(Screen):
         super().__init__(**kwargs)
         self.account = None
         self._tick_event = None
+        self.qr_path = None
         root = BoxLayout(orientation="vertical", padding=dp(24), spacing=dp(10))
 
         header = BoxLayout(size_hint=(1, None), height=dp(52), spacing=dp(8))
@@ -1798,6 +1804,16 @@ class AccountDetailsScreen(Screen):
             "Les paramètres privés ne sont jamais affichés.", 12,
             color_key="GREY", halign="left"))
 
+        scroll_root.add_widget(section_title("QR de partage"))
+        self.qr_image = Image(
+            size_hint=(None, None), size=(dp(180), dp(180)),
+            allow_stretch=True)
+        qr_holder = AnchorLayout(size_hint=(1, None), height=dp(190))
+        qr_holder.add_widget(self.qr_image)
+        scroll_root.add_widget(qr_holder)
+        self.qr_status = create_status()
+        scroll_root.add_widget(self.qr_status)
+
         self.btn_copy = create_button("Copier le code", icon="content-copy")
         self.btn_copy.bind(on_release=self._copy_code)
         root.add_widget(self.btn_copy)
@@ -1814,6 +1830,11 @@ class AccountDetailsScreen(Screen):
 
     def open_account(self, account_id):
         self.account = App.get_running_app().db.get_account(account_id)
+        self.qr_path = None
+        self.qr_image.source = ""
+        self.qr_status.text = ""
+        if self.account is not None:
+            self._generate_qr()
 
     def on_pre_enter(self, *args):
         self._fill()
@@ -1879,6 +1900,30 @@ class AccountDetailsScreen(Screen):
         code = self.lbl_code.text.replace(" ", "")
         if code and code != "erreur" and code != i18n.tr("erreur"):
             copy_with_clear_guard(code)
+
+    def _generate_qr(self):
+        if self.account is None:
+            return
+        share_dir = os.path.join(App.get_running_app().user_data_dir,
+                                 "qr_partages")
+        os.makedirs(share_dir, exist_ok=True)
+        filename = ("partage_" + qr_bridge.safe_filename(
+            self.account["service"]) + "_" + str(int(time.time())) + ".png")
+        self.qr_path = os.path.join(share_dir, filename)
+        try:
+            qr_bridge.encode_share_png(self.account, self.qr_path)
+        except Exception as error:
+            self.qr_path = None
+            self.qr_image.source = ""
+            self.qr_status.text = (
+                i18n.tr("Échec de génération du QR code.")
+                + f" ({type(error).__name__}: {error})")
+            self.qr_status.color = STATUS_ERROR
+            return
+        self.qr_image.source = self.qr_path
+        self.qr_image.reload()
+        self.qr_status.text = i18n.tr("QR code généré et chiffré.")
+        self.qr_status.color = STATUS_OK
 
     def _go_share(self, *_args):
         self.manager.get_screen("account_share").open_account(
@@ -1973,8 +2018,6 @@ class ShareQRScreen(Screen):
             self.status.color = STATUS_ERROR
             return
         try:
-            payload = qr_bridge.build_share_payload(self.account)
-            blob = qr_bridge.encrypt_payload(payload, secret)
             share_dir = os.path.join(App.get_running_app().user_data_dir,
                                      "qr_partages")
             os.makedirs(share_dir, exist_ok=True)
@@ -1982,7 +2025,7 @@ class ShareQRScreen(Screen):
                         f"{qr_bridge.safe_filename(self.account['service'])}"
                         f"_{int(time.time())}.png")
             self.qr_path = os.path.join(share_dir, filename)
-            qr_bridge.encode_payload_png(blob, self.qr_path)
+            qr_bridge.encode_share_png(self.account, self.qr_path)
         except Exception as error:
             self.qr_path = None
             try:

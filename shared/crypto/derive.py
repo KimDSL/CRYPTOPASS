@@ -35,6 +35,14 @@ def _ints(secret: str, label: str):
             yield int.from_bytes(block[index:index + 8], "big")
 
 
+def _next_candidate(ints, bits: int) -> int:
+    """Construit un candidat impair de la largeur demandee."""
+    value = 0
+    for _ in range((bits + 63) // 64):
+        value = (value << 64) | next(ints)
+    value &= (1 << bits) - 1
+    return value | (1 << (bits - 1)) | 1
+
 def _next_prime(candidate: int) -> int:
     candidate |= 1
     while not is_probable_prime(candidate):
@@ -44,16 +52,18 @@ def _next_prime(candidate: int) -> int:
 
 def derive_rsa(secret: str) -> dict:
     """Clé RSA dérivée de la graine : p et q sont les premiers suivants
-    des candidats déterministes (256 bits chacun)."""
+    des candidats déterministes (1024 bits chacun, module 2048 bits)."""
     e = PUBLIC_EXPONENT
     ps = _ints(secret, "rsa-p")
     qs = _ints(secret, "rsa-q")
     while True:
-        p = _next_prime((next(ps) % (1 << 255)) | (1 << 255) | 1)
-        q = _next_prime((next(qs) % (1 << 255)) | (1 << 255) | 1)
+        p = _next_prime(_next_candidate(ps, 1024))
+        q = _next_prime(_next_candidate(qs, 1024))
         if p == q:
             continue
         n = p * q
+        if n.bit_length() != 2048:
+            continue
         phi = (p - 1) * (q - 1)
         if math.gcd(e, phi) != 1:
             continue

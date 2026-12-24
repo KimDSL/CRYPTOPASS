@@ -24,6 +24,8 @@ def test_derivation_valide_et_rapide(algo):
     elapsed = time.perf_counter() - start
     assert elapsed < 5, f"dérivation trop lente : {elapsed:.2f} s"
     otp_engine.validate_keys(algo, keys)
+    if algo == "RSA":
+        assert keys["n"].bit_length() == 2048
 
 
 @pytest.mark.parametrize("algo", ALGOS)
